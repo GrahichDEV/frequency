@@ -12,6 +12,7 @@ import type {
   Mode,
   PendingDownload,
   Playlist,
+  ScannedFile,
   StreamHeaders,
   Track,
 } from "./types";
@@ -61,6 +62,35 @@ type View =
   | { kind: "player" }
   | { kind: "settings" }
   | { kind: "playlist"; id: string };
+
+/** "C:\\Music\\01 - Song.mp3" → "01 - Song". */
+function fileStem(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  return name.replace(/\.[^.]+$/, "");
+}
+
+/**
+ * A file found in the library folder or a source folder, as a library entry. Title,
+ * artist (shown as the channel), duration and cover come from the file's own tags when
+ * it has them (ID3, MP4 atoms, …; read by the scanner), otherwise from the file name.
+ */
+function scannedToItem(file: ScannedFile): LibraryItem {
+  return {
+    id: `scan-${file.path.toLowerCase()}`,
+    path: file.path,
+    title: cleanTitle(file.title),
+    channel: file.artist ?? null,
+    channelUrl: null,
+    mode: file.mode,
+    size: file.size,
+    thumbnail: file.cover ? convertFileSrc(file.cover) : null,
+    duration: file.duration ? Math.round(file.duration) : null,
+    addedAt: Date.now(),
+    url: null,
+    tags: [],
+    category: file.category,
+  };
+}
 
 function trackFromItem(item: LibraryItem): Track {
   return {
@@ -422,31 +452,27 @@ export default function App() {
     setScanning(true);
     try {
       const files = await api.scanSources();
-      const folders = new Map(files.map((file) => [file.path.toLowerCase(), file.category] as const));
+      const byPath = new Map(files.map((file) => [file.path.toLowerCase(), file] as const));
       setLibrary((current) => {
         const known = new Set(current.map((item) => item.path.toLowerCase()));
         const additions = files
           .filter((file) => !known.has(file.path.toLowerCase()))
-          .map<LibraryItem>((file) => ({
-            id: `scan-${file.path.toLowerCase()}`,
-            path: file.path,
-            title: cleanTitle(file.title),
-            channel: null,
-            channelUrl: null,
-            mode: file.mode,
-            size: file.size,
-            thumbnail: null,
-            duration: null,
-            addedAt: Date.now(),
-            url: null,
-            tags: [],
-            category: file.category,
-          }));
-        const refreshed = current.map((item) =>
-          item.category == null && folders.get(item.path.toLowerCase())
-            ? { ...item, category: folders.get(item.path.toLowerCase()) ?? null }
-            : item,
-        );
+          .map<LibraryItem>(scannedToItem);
+        // Fill in what earlier scans couldn't know (folder, tags, cover); never overwrite
+        // what a download or the user already set.
+        const refreshed = current.map((item) => {
+          const file = byPath.get(item.path.toLowerCase());
+          if (!file) return item;
+          const patch: Partial<LibraryItem> = {};
+          if (item.category == null && file.category) patch.category = file.category;
+          if (!item.channel && file.artist) patch.channel = file.artist;
+          if (!item.thumbnail && file.cover) patch.thumbnail = convertFileSrc(file.cover);
+          if (item.duration == null && file.duration) patch.duration = Math.round(file.duration);
+          if (item.id.startsWith("scan-") && file.artist && item.title === cleanTitle(fileStem(file.path))) {
+            patch.title = cleanTitle(file.title);
+          }
+          return Object.keys(patch).length ? { ...item, ...patch } : item;
+        });
         if (additions.length === 0 && refreshed.every((item, index) => item === current[index])) {
           return current;
         }
@@ -479,21 +505,7 @@ export default function App() {
         const known = new Set(current.map((item) => item.path.toLowerCase()));
         const additions = files
           .filter((file) => !known.has(file.path.toLowerCase()))
-          .map<LibraryItem>((file) => ({
-            id: `scan-${file.path.toLowerCase()}`,
-            path: file.path,
-            title: cleanTitle(file.title),
-            channel: null,
-            channelUrl: null,
-            mode: file.mode,
-            size: file.size,
-            thumbnail: null,
-            duration: null,
-            addedAt: Date.now(),
-            url: null,
-            tags: [],
-            category: file.category,
-          }));
+          .map<LibraryItem>(scannedToItem);
         if (additions.length === 0) return current;
         const next = [...current, ...additions];
         persist(next, playlistsRef.current);

@@ -65,6 +65,13 @@ export interface ScannedFile {
   size: number;
   source: string;
   category: string | null;
+  /** From the file's own tags (ID3, MP4 atoms, …), when present. */
+  artist?: string | null;
+  album?: string | null;
+  /** Seconds. */
+  duration?: number | null;
+  /** Absolute path of the embedded cover, cached by the scanner. */
+  cover?: string | null;
 }
 
 export interface SourceInfo {

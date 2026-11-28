@@ -324,6 +324,11 @@ pub fn forget_indexed(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Where embedded covers of indexed files are cached (app cache dir, `covers/`).
+pub fn covers_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|dir| dir.join("covers"))
+}
+
 #[tauri::command]
 pub async fn scan_sources(app: AppHandle) -> Result<Vec<crate::sources::ScannedFile>, String> {
     let settings = read_settings(&app);
@@ -331,13 +336,15 @@ pub async fn scan_sources(app: AppHandle) -> Result<Vec<crate::sources::ScannedF
     for source in settings.sources {
         roots.push(PathBuf::from(source));
     }
+    // Embedded covers of indexed files (see media_meta.rs); served via the asset scope.
+    let covers = covers_dir(&app);
 
     let scanned = tauri::async_runtime::spawn_blocking(move || {
         roots
             .into_iter()
             .filter(|root| crate::sources::is_available(root))
             .map(|root| {
-                let items = crate::sources::scan(&root, 4);
+                let items = crate::sources::scan(&root, 4, covers.as_deref());
                 (root.to_string_lossy().to_string(), items)
             })
             .collect::<Vec<_>>()
@@ -369,7 +376,7 @@ pub fn source_info(app: AppHandle) -> Vec<SourceInfo> {
             let target = PathBuf::from(&path);
             let available = crate::sources::is_available(&target);
             let files = if available {
-                crate::sources::scan(&target, 4).len()
+                crate::sources::scan(&target, 4, None).len()
             } else {
                 0
             };

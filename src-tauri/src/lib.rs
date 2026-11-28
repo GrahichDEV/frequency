@@ -2,6 +2,7 @@ mod commands;
 mod crash_log;
 mod discord;
 mod jobs;
+mod media_meta;
 mod mini;
 mod tooling;
 mod sources;
@@ -164,6 +165,10 @@ pub fn run() {
                 let _ = app
                     .asset_protocol_scope()
                     .allow_directory(cache.join("converted"), true);
+                // Covers read from the tags of indexed files (media_meta.rs).
+                let _ = app
+                    .asset_protocol_scope()
+                    .allow_directory(cache.join("covers"), true);
             }
 
             // Sources can live anywhere (SMB shares, other drives): the webview may
