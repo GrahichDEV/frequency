@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { LibraryFilter, LibraryItem, Playlist, Track } from "../types";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatLabel } from "../lib/format";
 import {
   DownloadIcon,
   FilmIcon,
@@ -190,7 +190,7 @@ export function Sidebar({
                         </span>
                       ) : (
                         <span className={`side-badge side-badge-${track.mode}`}>
-                          {track.mode.toUpperCase()}
+                          {formatLabel(track.path, track.mode)}
                         </span>
                       )}
                     </span>

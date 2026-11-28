@@ -27,3 +27,6 @@ Thumbs.db
 
 # lagano CLI project link (release uploads)
 .lagano/
+
+# Local Azure Artifact Signing account (see src-tauri/signing/metadata.example.json)
+src-tauri/signing/metadata.json

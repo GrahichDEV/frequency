@@ -139,3 +139,13 @@ export function cleanTitle(title: string): string {
   const cleaned = title.replace(/\s+\[[A-Za-z0-9_-]{11}\]\s*$/, "").trim();
   return cleaned || title.trim();
 }
+
+/**
+ * The format to show on badges: the file's real extension (FLAC, M4A, WAV, MKV, …) for
+ * known media types, else the library mode (MP3 / MP4).
+ */
+export function formatLabel(path: string | null | undefined, mode: string): string {
+  const ext = (path ?? "").split(/[\\/]/).pop()?.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toLowerCase();
+  const known = ["mp3", "mp4", "m4a", "flac", "wav", "ogg", "opus", "aac", "wma", "mkv", "webm", "mov", "avi", "m4v"];
+  return (ext && known.includes(ext) ? ext : mode).toUpperCase();
+}

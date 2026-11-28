@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { PlaybackState } from "../lib/usePlayback";
-import { formatEta } from "../lib/format";
+import { formatEta, formatLabel } from "../lib/format";
 import {
   CloseIcon,
   FilmIcon,
@@ -154,7 +154,7 @@ export function PlayerBar({
           <span className="pb-title">{state.track?.title ?? "Nothing playing"}</span>
           <span className="pb-sub">
             {state.track
-              ? [state.track.channel, state.track.mode === "mp3" ? "MP3" : "MP4"]
+              ? [state.track.channel, formatLabel(state.track.path, state.track.mode)]
                   .filter(Boolean)
                   .join(" · ")
               : "Pick something from your library"}

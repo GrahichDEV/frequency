@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Mode, Playlist, Track } from "../types";
-import { formatAdded, formatBytes, formatDuration } from "../lib/format";
+import { formatAdded, formatBytes, formatDuration, formatLabel } from "../lib/format";
 import {
   AlertIcon,
   CheckIcon,
@@ -375,7 +375,7 @@ export function LibraryTable({
             </span>
 
             <span className="col-type">
-              <span className={`type-badge type-${track.mode}`}>{track.mode.toUpperCase()}</span>
+              <span className={`type-badge type-${track.mode}`}>{formatLabel(track.path, track.mode)}</span>
             </span>
 
             <span className="col-size">

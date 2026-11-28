@@ -147,7 +147,7 @@ npm run release:build   # signed installer + updater signature
 npm run release         # publish
 ```
 
-`release:build` needs the updater signing key at `%USERPROFILE%\.tauri\frequency-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH` / `TAURI_SIGNING_PRIVATE_KEY`) and the Azure Artifact Signing variables (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, see `src-tauri/signing/sign.ps1`). It sets `FREQUENCY_REQUIRE_SIGNING=1`, so a release fails instead of shipping unsigned, and turns on `bundle.createUpdaterArtifacts` for that build only. The result is `src-tauri/target/release/bundle/nsis/Frequency_<version>_x64-setup.exe` plus its `.sig`.
+`release:build` needs the updater signing key at `%USERPROFILE%\.tauri\frequency-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH` / `TAURI_SIGNING_PRIVATE_KEY`) and Azure Artifact Signing: the variables `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` plus `src-tauri/signing/metadata.json` (copy `metadata.example.json`; gitignored), see `src-tauri/signing/sign.ps1`. It sets `FREQUENCY_REQUIRE_SIGNING=1`, so a release fails instead of shipping unsigned, and turns on `bundle.createUpdaterArtifacts` for that build only. The result is `src-tauri/target/release/bundle/nsis/Frequency_<version>_x64-setup.exe` plus its `.sig`.
 
 `release` uploads the installer to lagano storage with the [lagano CLI](https://lagano.dev) (folder linked with `lagano link frequency-l7r7ro`) and updates `releases/latest.json` (website download button) and `releases/update/windows-x86_64.json` (in-app updater). Bump the version in `tauri.conf.json`, `package.json` and `src-tauri/Cargo.toml` first.
 

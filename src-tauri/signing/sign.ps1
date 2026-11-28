@@ -46,6 +46,8 @@ if (-not $dlib) {
     $dlib = "$env:USERPROFILE\tools\TrustedSigning\pkg\bin\x64\Azure.CodeSigning.Dlib.dll"
 }
 
+# The Artifact Signing account (endpoint, account, certificate profile) is local config:
+# copy metadata.example.json to metadata.json (gitignored) and fill it in.
 $metadata = Join-Path $PSScriptRoot 'metadata.json'
 
 foreach ($p in @($dlib, $metadata)) {

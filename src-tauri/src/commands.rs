@@ -338,13 +338,18 @@ pub async fn scan_sources(app: AppHandle) -> Result<Vec<crate::sources::ScannedF
     }
     // Embedded covers of indexed files (see media_meta.rs); served via the asset scope.
     let covers = covers_dir(&app);
+    // What the last scans stored: unchanged files reuse their tags and cover.
+    let known: crate::sources::Known = load_source_index(app.clone())
+        .into_iter()
+        .map(|item| (item.path.to_lowercase(), item))
+        .collect();
 
     let scanned = tauri::async_runtime::spawn_blocking(move || {
         roots
             .into_iter()
             .filter(|root| crate::sources::is_available(root))
             .map(|root| {
-                let items = crate::sources::scan(&root, 4, covers.as_deref());
+                let items = crate::sources::scan(&root, 4, covers.as_deref(), &known);
                 (root.to_string_lossy().to_string(), items)
             })
             .collect::<Vec<_>>()
@@ -376,7 +381,7 @@ pub fn source_info(app: AppHandle) -> Vec<SourceInfo> {
             let target = PathBuf::from(&path);
             let available = crate::sources::is_available(&target);
             let files = if available {
-                crate::sources::scan(&target, 4, None).len()
+                crate::sources::scan(&target, 4, None, &crate::sources::Known::new()).len()
             } else {
                 0
             };
