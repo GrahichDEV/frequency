@@ -40,5 +40,5 @@ export interface MiniSnapshot {
 }
 
 /** localStorage keys, shared by both windows (same origin). */
-export const MINI_ENABLED_KEY = "frequency.mini";
-export const MINI_VIDEO_KEY = "frequency.miniVideo";
+export const MINI_ENABLED_KEY = "grabbit.mini";
+export const MINI_VIDEO_KEY = "grabbit.miniVideo";

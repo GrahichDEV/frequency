@@ -24,3 +24,6 @@ Thumbs.db
 
 # signing keys
 *.key
+
+# lagano CLI project link (release uploads)
+.lagano/

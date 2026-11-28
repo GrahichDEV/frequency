@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderIcon, PlusIcon, TrashIcon } from "./Icons";
+import type { Updater } from "../lib/useUpdater";
 
 interface Props {
   /** First run shows a two-step welcome instead of the settings page. */
@@ -32,6 +33,8 @@ interface Props {
     enabled: boolean;
     onChange: (on: boolean) => void;
   };
+  /** Version + "Check for updates". */
+  updater?: Updater;
 }
 
 function Switch({
@@ -80,6 +83,7 @@ export function SettingsView({
   scanning = false,
   miniPlayer,
   discord,
+  updater,
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
@@ -376,6 +380,50 @@ export function SettingsView({
           />
         </section>
       ) : null}
+
+      {updater ? <UpdatesSection updater={updater} /> : null}
     </div>
+  );
+}
+
+function UpdatesSection({ updater }: { updater: Updater }) {
+  const { status, version, current, error } = updater;
+  const busy = status === "downloading" || status === "installing";
+  let line: string;
+  if (status === "checking") line = "Checking for updates…";
+  else if (status === "uptodate") line = "You're up to date.";
+  else if (status === "available") line = `Frequency ${version} is available.`;
+  else if (status === "downloading") line = `Downloading Frequency ${version}…`;
+  else if (status === "installing") line = `Installing Frequency ${version}…`;
+  else if (status === "error") line = error ?? "Couldn't check for updates right now.";
+  else line = "Frequency checks for updates by itself and asks before installing one.";
+
+  return (
+    <section className="set-card">
+      <h2 className="set-card-title">Updates</h2>
+      <div className="set-folder">
+        <div className="set-folder-text">
+          <span className="set-label">Version</span>
+          <code className="set-path">{current ?? "…"}</code>
+        </div>
+      </div>
+      <p className={`acct-status ${status === "error" ? "is-error" : ""}`}>{line}</p>
+      <div className="set-actions">
+        {status === "available" ? (
+          <button type="button" className="btn btn-accent btn-sm" onClick={updater.install}>
+            Update now
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={updater.checkNow}
+            disabled={status === "checking" || busy}
+          >
+            {status === "checking" ? "Checking…" : "Check for updates"}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

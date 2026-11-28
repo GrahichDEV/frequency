@@ -25,7 +25,7 @@ Built with [Tauri 2](https://tauri.app), React and Rust · Windows 10/11 · MIT 
 - **Right-click everything.** Play next, add to playlist, save again as MP3/MP4, show in folder, copy link and more.
 - **Discord status (optional).** "Listening to Frequency" with title, artwork and time on your Discord profile.
 - **Portable library.** Everything lives in one folder with a small `library.json` next to the files. Copy the folder to another PC and your library comes back as it was. Other folders (NAS, other drives) can be added as sources.
-- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from and, once, GitHub to fetch yt-dlp.
+- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check.
 
 | Video plays in the window | Mini player on the desktop |
 | --- | --- |
@@ -45,7 +45,7 @@ The authors don't host, provide or distribute any media and aren't responsible f
 
 ## Install
 
-**Download:** the official signed Windows installer is at [frequency-l7r7ro.lagano.dev](https://frequency-l7r7ro.lagano.dev) (it also adds an optional account with a links-only library backup and shared playlists, which aren't part of this repository).
+**Download:** the official signed Windows installer is at [frequency-l7r7ro.lagano.dev](https://frequency-l7r7ro.lagano.dev). It is built from this repository and updates itself: Frequency checks for a new version shortly after launch and every few hours, and asks before installing it (Settings → Updates shows the version and a "Check for updates" button).
 
 **Or build it yourself** from this repository, below.
 
@@ -70,7 +70,7 @@ npm run app          # development: Vite + hot reload + the real window
 npm run app:build    # installer: src-tauri/target/release/bundle/nsis/Frequency_<version>_x64-setup.exe
 ```
 
-Builds are unsigned, so Windows SmartScreen will ask before the first run of your installer.
+Without the maintainer's signing setup, builds are unsigned (the build prints a warning and carries on), so Windows SmartScreen will ask before the first run of your installer.
 
 ## Configuration
 
@@ -101,6 +101,8 @@ Frequency\
 
 File names keep the source's video id so the same item is never saved twice; the app shows clean titles. Crashes, if any, are written to `%LOCALAPPDATA%\Frequency\crash.log`.
 
+The app identifier is `com.grabbit.desktop` (settings live in `%APPDATA%\com.grabbit.desktop`). It comes from the app's earlier name and is kept so existing installs keep their settings and update in place. For the same reason a library in `Downloads\Grabbit` is moved to `Downloads\Frequency` once on first launch.
+
 ## How it works
 
 ```
@@ -120,10 +122,11 @@ Media plays straight from disk through Tauri's asset protocol (HTTP range reques
 src/                  React + TypeScript UI
   App.tsx             shell state: library, downloads, player, settings
   components/         title bar, sidebar, library views, player, settings, context menu
-  lib/                playback, mini player sync, Discord status, formatting
+  lib/                playback, mini player sync, Discord status, updates, formatting
   mini/               the mini player window
 src-tauri/            Rust: commands, download jobs, tooling, tray, mini player, Discord
-scripts/make_icon.py  regenerates the icon source
+  signing/            code signing hook for release builds (skipped when not set up)
+scripts/              make_icon.py (icon source), build-signed.mjs + release.mjs (releases)
 ```
 
 ## Contributing
@@ -136,6 +139,19 @@ Built on [Tauri](https://tauri.app), [React](https://react.dev), [yt-dlp](https:
 
 Media in the screenshots, all under the [Creative Commons Attribution](https://creativecommons.org/licenses/by/3.0/) licence:
 *Big Buck Bunny*, *Cosmos Laundromat*, *Caminandes 3: Llamigos* and *Glass Half* by the Blender Foundation / Blender Studio · *Caminandes 1: Llama Drama* by Pablo Vazquez / Blender Foundation · Blender talks by Blender · "MYSTERY" by JustinBeats.
+
+## Maintainers: releases
+
+```bash
+npm run release:build   # signed installer + updater signature
+npm run release         # publish
+```
+
+`release:build` needs the updater signing key at `%USERPROFILE%\.tauri\frequency-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH` / `TAURI_SIGNING_PRIVATE_KEY`) and the Azure Artifact Signing variables (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, see `src-tauri/signing/sign.ps1`). It sets `FREQUENCY_REQUIRE_SIGNING=1`, so a release fails instead of shipping unsigned, and turns on `bundle.createUpdaterArtifacts` for that build only. The result is `src-tauri/target/release/bundle/nsis/Frequency_<version>_x64-setup.exe` plus its `.sig`.
+
+`release` uploads the installer to lagano storage with the [lagano CLI](https://lagano.dev) (folder linked with `lagano link frequency-l7r7ro`) and updates `releases/latest.json` (website download button) and `releases/update/windows-x86_64.json` (in-app updater). Bump the version in `tauri.conf.json`, `package.json` and `src-tauri/Cargo.toml` first.
+
+**Forks:** for your own builds, change or remove `plugins.updater` (endpoints and pubkey) in `src-tauri/tauri.conf.json`, and `bundle.windows.signCommand` together with `src-tauri/signing/`. Otherwise your build would look for updates from the official channel.
 
 ## License
 

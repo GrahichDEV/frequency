@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the Frequency main window: core APIs, the custom-window controls, the native folder dialog and opening links in the system browser.",
+  "description": "Permissions for the Frequency main window: core APIs, the custom-window controls, the native folder dialog and opening links in the system browser, and installing signed updates then relaunching.",
   "windows": [
     "main"
   ],
@@ -15,6 +15,8 @@
     "core:window:allow-is-maximized",
     "core:window:allow-close",
     "dialog:default",
-    "opener:default"
+    "opener:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

@@ -1,6 +1,6 @@
 [package]
 name = "frequency"
-version = "0.3.2"
+version = "0.4.0"
 description = "A desktop media library and player for Windows, built with Tauri, React and Rust."
 authors = ["Frequency contributors"]
 license = "MIT"
@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 discord-rich-presence = "1.1.0"
 
 [profile.release]

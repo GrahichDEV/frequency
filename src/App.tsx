@@ -21,6 +21,8 @@ import { usePlayback } from "./lib/usePlayback";
 import { useMiniPlayer } from "./lib/useMiniPlayer";
 import { MINI_ENABLED_KEY, MINI_VIDEO_KEY } from "./mini/protocol";
 import { DISCORD_CONFIGURED, useDiscordPresence } from "./lib/useDiscordPresence";
+import { useUpdater } from "./lib/useUpdater";
+import { UpdateBanner } from "./components/UpdateBanner";
 
 const DISCORD_KEY = "frequency.discord";
 import { TitleBar } from "./components/TitleBar";
@@ -179,10 +181,10 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [videoEnabled, setVideoEnabled] = useState(
-    () => window.localStorage.getItem("frequency.video") !== "off",
+    () => window.localStorage.getItem("grabbit.video") !== "off",
   );
   const [ambientEnabled, setAmbientEnabled] = useState(
-    () => window.localStorage.getItem("frequency.ambient") !== "off",
+    () => window.localStorage.getItem("grabbit.ambient") !== "off",
   );
 
   const [miniEnabled, setMiniEnabled] = useState(
@@ -311,11 +313,11 @@ export default function App() {
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    window.localStorage.setItem("frequency.video", videoEnabled ? "on" : "off");
+    window.localStorage.setItem("grabbit.video", videoEnabled ? "on" : "off");
   }, [videoEnabled]);
 
   useEffect(() => {
-    window.localStorage.setItem("frequency.ambient", ambientEnabled ? "on" : "off");
+    window.localStorage.setItem("grabbit.ambient", ambientEnabled ? "on" : "off");
   }, [ambientEnabled]);
 
   useEffect(() => {
@@ -1604,6 +1606,8 @@ export default function App() {
     [deletePlaylist, playPlaylistTrack, tracksOfPlaylist],
   );
 
+  const updater = useUpdater();
+
   // What's playing, on the user's Discord profile.
   useDiscordPresence(player, discordEnabled);
 
@@ -1990,6 +1994,7 @@ export default function App() {
                 enabled: discordEnabled,
                 onChange: setDiscordEnabled,
               }}
+              updater={updater}
             />
           </div>
 
@@ -2087,6 +2092,8 @@ export default function App() {
           />
         </div>
       ) : null}
+
+      <UpdateBanner updater={updater} />
 
       {menu ? <ContextMenu key={menu.id} request={menu} onClose={closeMenu} /> : null}
 

@@ -65,6 +65,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // Signed self-updates (endpoint + public key in tauri.conf.json) and relaunch.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        // Signed self-updates (endpoint + public key in tauri.conf.json) and relaunch.
         // Managed before any window exists: window events read it straight away.
         .manage(mini::MiniState::default())
         // Discord Rich Presence worker (connects lazily, only when something plays).
@@ -105,7 +108,22 @@ pub fn run() {
             let download_dir = app
                 .path()
                 .download_dir()
-                .map(|dir| dir.join("Frequency"))
+                .map(|dir| {
+                    let current = dir.join("Frequency");
+                    let legacy = dir.join("Grabbit");
+                    if current.is_dir() {
+                        current
+                    } else if legacy.is_dir() {
+                        // One-time move of a library created under the app's old name.
+                        if std::fs::rename(&legacy, &current).is_ok() {
+                            current
+                        } else {
+                            legacy
+                        }
+                    } else {
+                        current
+                    }
+                })
                 .unwrap_or_else(|_| {
                     app.path()
                         .app_data_dir()
