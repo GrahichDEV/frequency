@@ -60,7 +60,9 @@ pub fn classify(path: &Path) -> Option<&'static str> {
 /// in that folder; without it only names and sizes are collected (fast counting).
 pub fn scan(root: &Path, max_depth: usize, covers: Option<&Path>, known: &Known) -> Vec<ScannedFile> {
     let mut found = Vec::new();
-    walk(root, root, 0, max_depth, None, covers, known, &mut found);
+    // ffmpeg turns videos without a cover into a frame picture (media_meta.rs); found once.
+    let ffmpeg = covers.and_then(|_| crate::tooling::find_ffmpeg());
+    walk(root, root, 0, max_depth, None, covers, ffmpeg.as_deref(), known, &mut found);
     found.sort_by(|left, right| left.path.to_lowercase().cmp(&right.path.to_lowercase()));
     found
 }
@@ -72,6 +74,7 @@ fn walk(
     max_depth: usize,
     category: Option<&str>,
     covers: Option<&Path>,
+    ffmpeg: Option<&Path>,
     known: &Known,
     out: &mut Vec<ScannedFile>,
 ) {
@@ -102,7 +105,7 @@ fn walk(
                     .and_then(|relative| relative.components().next())
                     .map(|component| component.as_os_str().to_string_lossy().to_string())
             });
-            walk(root, &path, depth + 1, max_depth, next_category.as_deref(), covers, known, out);
+            walk(root, &path, depth + 1, max_depth, next_category.as_deref(), covers, ffmpeg, known, out);
             continue;
         }
 
@@ -136,7 +139,7 @@ fn walk(
                     duration: prev.duration,
                     cover: prev.cover.clone(),
                 },
-                (Some(dir), None) => crate::media_meta::read(&path, meta.len(), modified, Some(dir)),
+                (Some(dir), None) => crate::media_meta::read(&path, meta.len(), modified, Some(dir), ffmpeg),
                 (None, _) => crate::media_meta::Meta::default(),
             };
             out.push(ScannedFile {
