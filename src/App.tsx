@@ -1564,6 +1564,18 @@ export default function App() {
     ],
   );
 
+  /** A row in the list under the player: stays in the same queue/playlist when there is one. */
+  const playFromPlayerList = useCallback(
+    (track: Track) => {
+      if (player.queue.length > 0) {
+        playPlaylistTrack(player.queue, track, player.queueLabel ?? "Playlist");
+      } else {
+        play(track);
+      }
+    },
+    [player.queue, player.queueLabel, playPlaylistTrack, play],
+  );
+
   const openTrackMenu = useCallback(
     (
       event: React.MouseEvent,
@@ -2077,14 +2089,10 @@ export default function App() {
                   onBulkConvertMp3: convertMany,
                   onExitSelect: () => setSelectMode(false),
                 }}
-                onPlay={(track) => {
-                  // Picking another row inside the player must stay in the same queue.
-                  if (player.queue.length > 0) {
-                    playPlaylistTrack(player.queue, track, player.queueLabel ?? "Playlist");
-                  } else {
-                    play(track);
-                  }
-                }}
+                onPlay={playFromPlayerList}
+                onRowMenu={(event, track) =>
+                  openTrackMenu(event, track, { playFrom: playFromPlayerList })
+                }
               />
             </div>
           ) : null}

@@ -50,8 +50,9 @@ interface Props {
   onBack: () => void;
   onReveal: (path: string) => void;
   onPlay: (track: Track) => void;
+  /** Right-click on a row of the list under the player (the playlist or "More in your library"). */
+  onRowMenu?: (event: React.MouseEvent, track: Track) => void;
   /** Library actions for the "More in your library" table. */
-
   libraryActions?: {
     playlists: Playlist[];
     allTags: string[];
@@ -86,6 +87,7 @@ export function NowPlayingView({
   onBack,
   onReveal,
   onPlay,
+  onRowMenu,
   libraryActions,
 }: Props) {
   const path = track.path ?? "";
@@ -394,6 +396,7 @@ export function NowPlayingView({
               onCreatePlaylistWithTrack={libraryActions?.onCreatePlaylistWithTrack}
               onToggleTag={libraryActions?.onToggleTag}
               onRedownload={libraryActions?.onRedownload}
+              onRowMenu={onRowMenu}
             />
           </section>
         ) : null}
