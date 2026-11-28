@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# local runtime data
+bin/
+downloads/
+*.log
+
+# editor / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# local build config; see .env.example
+.env
+.env.local
+.env.*.local
+
+# signing keys
+*.key

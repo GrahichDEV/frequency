@@ -1,0 +1,381 @@
+import { useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { FolderIcon, PlusIcon, TrashIcon } from "./Icons";
+
+interface Props {
+  /** First run shows a two-step welcome instead of the settings page. */
+  firstRun: boolean;
+  mediaDir: string | null;
+  defaultDir: string;
+  onChange: (path: string) => Promise<void> | void;
+  /** Bring an existing library.json into the folder. */
+  onImport?: (file: string) => Promise<void> | void;
+  onReveal: (path: string) => void;
+  onClose: () => void;
+  /** Extra folders indexed by the library scanner. */
+  sources?: { path: string; available: boolean; files: number }[];
+  onAddSource?: (path: string) => Promise<void> | void;
+  onRemoveSource?: (path: string) => Promise<void> | void;
+  onRescan?: () => Promise<void> | void;
+  scanning?: boolean;
+  /** Desktop overlay shown while Frequency sits in the tray. */
+  miniPlayer?: {
+    enabled: boolean;
+    video: boolean;
+    onEnabledChange: (on: boolean) => void;
+    onVideoChange: (on: boolean) => void;
+  };
+  /** "Listening to Frequency" on the user's Discord profile. */
+  discord?: {
+    /** False when this build has no Discord application id. */
+    configured: boolean;
+    enabled: boolean;
+    onChange: (on: boolean) => void;
+  };
+}
+
+function Switch({
+  label,
+  hint,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className={`set-switch ${disabled ? "is-disabled" : ""}`}>
+      <span className="set-switch-text">
+        <span className="set-switch-label">{label}</span>
+        <span className="set-switch-hint">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="set-switch-track" aria-hidden="true" />
+    </label>
+  );
+}
+
+export function SettingsView({
+  firstRun,
+  mediaDir,
+  defaultDir,
+  onChange,
+  onImport,
+  onReveal,
+  onClose,
+  sources = [],
+  onAddSource,
+  onRemoveSource,
+  onRescan,
+  scanning = false,
+  miniPlayer,
+  discord,
+}: Props) {
+  const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [chosenDir, setChosenDir] = useState<string | null>(null);
+  const current = mediaDir ?? defaultDir;
+
+  const choose = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const picked = await open({ directory: true, multiple: false, defaultPath: current });
+      if (typeof picked !== "string" || !picked) return;
+      if (firstRun) {
+        setChosenDir(picked);
+        setStep(2);
+      } else {
+        await onChange(picked);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addFolder = async () => {
+    if (busy || !onAddSource) return;
+    setBusy(true);
+    try {
+      const picked = await open({ directory: true, multiple: false });
+      if (typeof picked === "string" && picked) await onAddSource(picked);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pickLibraryFile = async () => {
+    if (busy || !onImport || !chosenDir) return;
+    setBusy(true);
+    try {
+      const picked = await open({
+        multiple: false,
+        filters: [{ name: "Library", extensions: ["json"] }],
+      });
+      if (typeof picked === "string" && picked) {
+        await onChange(chosenDir);
+        await onImport(picked);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (firstRun) {
+    const steps = (
+      <div className="onb-steps" aria-hidden="true">
+        <span className={`onb-step ${step === 1 ? "is-on" : "is-done"}`}>1</span>
+        <span className="onb-step-line" />
+        <span className={`onb-step ${step === 2 ? "is-on" : ""}`}>2</span>
+      </div>
+    );
+
+    if (step === 1) {
+      return (
+        <div className="onboarding">
+          <div className="onb-card">
+            {steps}
+            <h1 className="onb-title">Where should your media live?</h1>
+            <p className="onb-text">
+              Videos, MP3s, the library index and the artist pictures all live in one folder, so you
+              can copy it to another machine and keep everything.
+            </p>
+
+            <div className="set-folder">
+              <span className="set-folder-icon">
+                <FolderIcon size={18} />
+              </span>
+              <div className="set-folder-text">
+                <span className="set-label">Suggested folder</span>
+                <code className="set-path">{defaultDir}</code>
+              </div>
+            </div>
+
+            <div className="onb-actions">
+              <button
+                type="button"
+                className="btn btn-accent"
+                onClick={() => {
+                  setChosenDir(defaultDir);
+                  setStep(2);
+                }}
+                disabled={!defaultDir}
+              >
+                Use this folder
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                onClick={() => void choose()}
+                disabled={busy}
+              >
+                {busy ? "Choosing…" : "Choose another folder…"}
+              </button>
+            </div>
+
+            <p className="onb-hint">You can change this any time under Settings.</p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="onboarding">
+        <div className="onb-card">
+          {steps}
+          <h1 className="onb-title">Have you used Frequency before?</h1>
+          <p className="onb-text">
+            If you already have a library, import its <code>library.json</code> and every track plus
+            playlist comes back. Files that are not in the folder yet can be re-downloaded.
+          </p>
+
+          <div className="set-folder">
+            <span className="set-folder-icon">
+              <FolderIcon size={18} />
+            </span>
+            <div className="set-folder-text">
+              <span className="set-label">Saving to</span>
+              <code className="set-path">{chosenDir ?? defaultDir}</code>
+            </div>
+          </div>
+
+          <div className="onb-actions">
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={() => void pickLibraryFile()}
+              disabled={busy || !onImport}
+            >
+              {busy ? "Importing…" : "Import library.json…"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => void onChange(chosenDir ?? defaultDir)}
+              disabled={busy}
+            >
+              Start fresh
+            </button>
+          </div>
+
+          <button type="button" className="onb-back" onClick={() => setStep(1)}>
+            ← Back to folder
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="settings">
+      <header className="set-head">
+        <h1 className="set-title">Settings</h1>
+        <button type="button" className="btn btn-quiet btn-sm" onClick={onClose}>
+          Done
+        </button>
+      </header>
+
+      <section className="set-card">
+        <h2 className="set-card-title">Library</h2>
+        <p className="set-card-sub">
+          Everything the app knows about lives in this folder: the media files,{" "}
+          <code>library.json</code>, <code>artists.json</code> and the cached artist pictures.
+          Point the app at another folder to switch libraries.
+        </p>
+
+        <div className="set-folder">
+          <span className="set-folder-icon">
+            <FolderIcon size={18} />
+          </span>
+          <div className="set-folder-text">
+            <span className="set-label">Library folder</span>
+            <code className="set-path">{current}</code>
+          </div>
+        </div>
+
+        <div className="set-actions">
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => onReveal(current)}>
+            Open folder
+          </button>
+          <button
+            type="button"
+            className="btn btn-accent btn-sm"
+            onClick={() => void choose()}
+            disabled={busy}
+          >
+            {busy ? "Choosing…" : "Change folder…"}
+          </button>
+        </div>
+      </section>
+
+      <section className="set-card">
+        <h2 className="set-card-title">Folders</h2>
+        <p className="set-card-sub">
+          Any folder you add is indexed by the library — local disks, external drives, or network
+          shares like <code>\\\\nas\\media</code>. Files found there play, sort and tag like
+          downloads; they simply can’t be re-downloaded.
+        </p>
+
+        <ul className="set-sources">
+          {sources.map((source) => (
+            <li key={source.path} className={source.available ? "" : "is-off"}>
+              <span className="set-source-icon">
+                <FolderIcon size={15} />
+              </span>
+              <span className="set-source-text">
+                <code>{source.path}</code>
+                <span className="set-source-meta">
+                  {source.available
+                    ? `${source.files} ${source.files === 1 ? "file" : "files"}`
+                    : "not reachable"}
+                </span>
+              </span>
+              {onRemoveSource ? (
+                <button
+                  type="button"
+                  className="icon-btn is-danger"
+                  aria-label={`Stop indexing ${source.path}`}
+                  onClick={() => void onRemoveSource(source.path)}
+                >
+                  <TrashIcon size={14} />
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+
+        <div className="set-actions">
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={() => void onRescan?.()}
+            disabled={scanning}
+          >
+            {scanning ? "Scanning…" : "Rescan"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-accent btn-sm"
+            onClick={() => void addFolder()}
+            disabled={busy}
+          >
+            <PlusIcon size={14} />
+            Add folder…
+          </button>
+        </div>
+      </section>
+
+      {miniPlayer ? (
+        <section className="set-card">
+          <h2 className="set-card-title">Mini player</h2>
+          <p className="set-card-sub">
+            When you close Frequency to the tray or minimize it while something is loaded, a small
+            player stays on the desktop with play/pause, stop and next. Drag it anywhere; it
+            remembers the spot.
+          </p>
+          <Switch
+            label="Show mini player when Frequency is in the tray"
+            hint="Also while the window is minimized."
+            checked={miniPlayer.enabled}
+            onChange={miniPlayer.onEnabledChange}
+          />
+          <Switch
+            label="Show video in the mini player"
+            hint="Off shows only the controls, also for videos."
+            checked={miniPlayer.video}
+            disabled={!miniPlayer.enabled}
+            onChange={miniPlayer.onVideoChange}
+          />
+        </section>
+      ) : null}
+
+      {discord ? (
+        <section className="set-card">
+          <h2 className="set-card-title">Discord</h2>
+          <p className="set-card-sub">
+            {discord.configured
+              ? "While something plays, your Discord profile shows “Listening to Frequency” with the title, artwork and time. Needs the Discord desktop app; nothing goes through our servers."
+              : "Discord status isn't configured in this build."}
+          </p>
+          <Switch
+            label="Show what I'm playing on Discord"
+            hint="Hidden while paused or stopped. Friends see the title and creator."
+            checked={discord.configured && discord.enabled}
+            disabled={!discord.configured}
+            onChange={discord.onChange}
+          />
+        </section>
+      ) : null}
+    </div>
+  );
+}
