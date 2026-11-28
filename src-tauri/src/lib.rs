@@ -62,6 +62,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     crash_log::install();
     tauri::Builder::default()
+        // One Frequency at a time: a second start brings the running window to the
+        // front instead (two copies would fight over the same WebView2 data folder and
+        // the second one failed to create its webview). Must be the first plugin.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            mini::later(app, mini::show_main);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // Signed self-updates (endpoint + public key in tauri.conf.json) and relaunch.
