@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderIcon, PlusIcon, TrashIcon } from "./Icons";
+import qrcode from "qrcode-generator";
+import { CheckIcon, CopyIcon, FolderIcon, PlusIcon, TrashIcon } from "./Icons";
 import type { Updater } from "../lib/useUpdater";
+import { api } from "../api";
+import type { PhoneStatus } from "../types";
 
 interface Props {
   /** First run shows a two-step welcome instead of the settings page. */
@@ -381,8 +384,174 @@ export function SettingsView({
         </section>
       ) : null}
 
+      <PhoneSection />
+
       {updater ? <UpdatesSection updater={updater} /> : null}
     </div>
+  );
+}
+
+/** QR code as crisp SVG modules on a white tile with the standard 4-module quiet zone. */
+function QrCode({ text }: { text: string }) {
+  const { size, path } = useMemo(() => {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const count = qr.getModuleCount();
+    let d = "";
+    for (let row = 0; row < count; row += 1) {
+      for (let col = 0; col < count; col += 1) {
+        if (qr.isDark(row, col)) d += `M${col + 4} ${row + 4}h1v1h-1z`;
+      }
+    }
+    return { size: count + 8, path: d };
+  }, [text]);
+  return (
+    <svg
+      className="phone-qr"
+      viewBox={`0 0 ${size} ${size}`}
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label="QR code for the phone link"
+    >
+      <rect width={size} height={size} fill="#fff" />
+      <path d={path} fill="#000" />
+    </svg>
+  );
+}
+
+/** "Listen on your phone": switch, QR code, link and addresses of the LAN server. */
+function PhoneSection() {
+  const [status, setStatus] = useState<PhoneStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [chosenIp, setChosenIp] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const refresh = useCallback(() => {
+    api
+      .phoneStatus()
+      .then(setStatus)
+      .catch((reason) => setError(String(reason)));
+  }, []);
+
+  // Addresses change when the PC joins another network: check again on focus.
+  useEffect(() => {
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh]);
+
+  const run = async (action: () => Promise<PhoneStatus>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await action());
+      setCopied(false);
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addresses = status?.addresses ?? [];
+  const address = addresses.find((entry) => entry.ip === chosenIp) ?? addresses[0] ?? null;
+  const url =
+    status?.enabled && status.port && address
+      ? `http://${address.ip}:${status.port}/?k=${status.urlKey}`
+      : null;
+
+  const copy = async () => {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("Couldn't copy the link.");
+    }
+  };
+
+  return (
+    <section className="set-card">
+      <h2 className="set-card-title">Listen on your phone</h2>
+      <p className="set-card-sub">
+        Play your library on your phone over Wi-Fi: scan the code with the camera, and the phone
+        gets a small player with your tracks, videos and playlists. Nothing leaves your network.
+      </p>
+      <Switch
+        label="Stream your library to devices on your Wi-Fi"
+        hint="Runs while Frequency is open, also from the tray."
+        checked={!!status?.enabled}
+        disabled={busy || !status}
+        onChange={(on) => void run(() => api.phoneSetEnabled(on))}
+      />
+
+      {status?.enabled ? (
+        url ? (
+          <div className="phone-share">
+            <div className="phone-qr-tile">
+              <QrCode text={url} />
+            </div>
+            <div className="phone-side">
+              <div className="set-folder-text">
+                <span className="set-label">Link</span>
+                <code className="set-path phone-url">{url}</code>
+              </div>
+              <div className="phone-buttons">
+                <button type="button" className="btn btn-accent btn-sm" onClick={() => void copy()}>
+                  {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+                  {copied ? "Copied" : "Copy link"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  onClick={() => void run(() => api.phoneNewKey())}
+                  disabled={busy}
+                  title="Phones using the current link have to scan the new code"
+                >
+                  New link
+                </button>
+              </div>
+              {addresses.length > 1 ? (
+                <div className="phone-addresses" role="radiogroup" aria-label="Network">
+                  {addresses.map((entry) => (
+                    <button
+                      key={entry.ip}
+                      type="button"
+                      role="radio"
+                      aria-checked={entry.ip === address?.ip}
+                      className={`phone-address ${entry.ip === address?.ip ? "is-on" : ""}`}
+                      onClick={() => setChosenIp(entry.ip)}
+                    >
+                      <span>{entry.name || "Network"}</span>
+                      <code>{entry.ip}</code>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <ul className="phone-hints">
+                <li>The phone has to be on the same Wi-Fi as this PC.</li>
+                <li>
+                  If Windows asks whether Frequency may use private networks, allow it (once).
+                </li>
+                <li>Keep the PC on and Frequency running; the tray is enough.</li>
+                <li>The link is private. Don't share it; "New link" locks out every old one.</li>
+              </ul>
+            </div>
+          </div>
+        ) : (
+          <p className="acct-status">
+            This PC doesn't seem to be on a Wi-Fi or home network right now. Connect it, then come
+            back here.
+          </p>
+        )
+      ) : null}
+
+      {error ? <p className="acct-status is-error">{error}</p> : null}
+    </section>
   );
 }
 

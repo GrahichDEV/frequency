@@ -9,6 +9,7 @@ import type {
   LibraryItem,
   Mode,
   Playlist,
+  PhoneStatus,
   ScannedFile,
   SourceInfo,
   Settings,
@@ -44,6 +45,9 @@ export const api = {
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
   deleteFile: (path: string) => invoke<void>("delete_file", { path }),
   library: () => invoke<LibraryDoc>("load_library"),
+  phoneStatus: () => invoke<PhoneStatus>("phone_status"),
+  phoneSetEnabled: (enabled: boolean) => invoke<PhoneStatus>("phone_set_enabled", { enabled }),
+  phoneNewKey: () => invoke<PhoneStatus>("phone_new_key"),
   saveLibrary: (items: LibraryItem[], playlists: Playlist[]) =>
     invoke<void>("save_library", { items, playlists }),
 };

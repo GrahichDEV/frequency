@@ -3519,6 +3519,99 @@ body {
   color: var(--err);
 }
 
+/* ------------------------------------------------------- listen on your phone */
+
+.phone-share {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.phone-qr-tile {
+  flex: none;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.phone-qr {
+  display: block;
+  width: 184px;
+  height: 184px;
+}
+
+.phone-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.phone-url {
+  user-select: all;
+}
+
+.phone-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.phone-addresses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.phone-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.phone-address code {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.phone-address:hover {
+  background: var(--surface-4);
+}
+
+.phone-address.is-on {
+  background: rgba(255, 106, 61, 0.16);
+  color: var(--accent);
+}
+
+.phone-address.is-on code {
+  color: var(--accent);
+}
+
+.phone-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
 /* --------------------------------------------------------------- update banner */
 
 .update-banner {

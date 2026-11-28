@@ -91,6 +91,18 @@ export interface Settings {
   mediaDir: string | null;
   defaultMediaDir: string;
   sources?: string[];
+  phoneEnabled?: boolean;
+}
+
+/** "Listen on your phone": the LAN server (src-tauri/src/phone). */
+export interface PhoneStatus {
+  enabled: boolean;
+  /** The port actually bound (47800 unless that was taken). */
+  port: number | null;
+  /** Private IPv4 addresses a phone on the same network can reach, likely one first. */
+  addresses: { ip: string; name: string }[];
+  /** Private key for `?k=` in the link. */
+  urlKey: string;
 }
 
 export interface Artist {

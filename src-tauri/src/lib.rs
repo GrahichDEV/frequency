@@ -4,6 +4,7 @@ mod discord;
 mod jobs;
 mod media_meta;
 mod mini;
+mod phone;
 mod tooling;
 mod sources;
 
@@ -79,6 +80,8 @@ pub fn run() {
         .manage(mini::MiniState::default())
         // Discord Rich Presence worker (connects lazily, only when something plays).
         .manage(discord::DiscordState::default())
+        // "Listen on your phone" LAN server (off unless the user turned it on).
+        .manage(phone::PhoneState::default())
         .on_window_event(|window, event| {
             use tauri::WindowEvent;
             let app = window.app_handle();
@@ -202,6 +205,9 @@ pub fn run() {
                 download_dir: Mutex::new(download_dir),
             });
 
+            // Needs AppState (the library folder), so only after it is managed.
+            phone::restore(app.handle());
+
             // The windows are created only now (`"create": false` in tauri.conf.json).
             // Tauri builds configured windows *before* this setup hook runs, so their
             // pages could call commands that read `AppState` before it was managed —
@@ -241,6 +247,9 @@ pub fn run() {
             mini::mini_open_main,
             discord::discord_presence,
             discord::discord_clear,
+            phone::phone_status,
+            phone::phone_set_enabled,
+            phone::phone_new_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Frequency");

@@ -22,10 +22,11 @@ Built with [Tauri 2](https://tauri.app), React and Rust · Windows 10/11 · MIT 
 - **Plays right there.** Video and audio play inside the window on one stage, with a soft ambient glow taken from the picture, a scrubbable timeline, speed, volume, fullscreen and keyboard shortcuts.
 - **Music that never stops.** When a track ends the next one starts; a playlist starts over from the top.
 - **Mini player.** Close or minimize the window and a small player stays on the desktop: play/pause, stop, next, volume, and a little video screen for videos. Drag it anywhere.
+- **Listen on your phone.** Turn it on in Settings, scan the QR code, and your phone gets a player for the whole library over your Wi-Fi: playlists, lock-screen controls, videos, and it never stops between tracks. No app, no account, nothing leaves your network.
 - **Right-click everything.** Play next, add to playlist, save again as MP3/MP4, show in folder, copy link and more.
 - **Discord status (optional).** "Listening to Frequency" with title, artwork and time on your Discord profile.
 - **Portable library.** Everything lives in one folder with a small `library.json` next to the files. Copy the folder to another PC and your library comes back as it was. Other folders (NAS, other drives) can be added as sources.
-- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check.
+- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check (plus your own phone, if you turn that on).
 
 | Video plays in the window | Mini player on the desktop |
 | --- | --- |
@@ -36,6 +37,16 @@ Built with [Tauri 2](https://tauri.app), React and Rust · Windows 10/11 · MIT 
 | ![Playlist](docs/screenshots/playlist.png) | ![Context menu](docs/screenshots/context-menu.png) |
 
 <sub>Screenshots show Creative Commons media: see [Credits](#credits).</sub>
+
+## Listen on your phone
+
+Settings → **Listen on your phone** → turn on "Stream your library to devices on your Wi-Fi". Frequency starts a small web server on your local network and shows a QR code; point the phone's camera at it and the player opens in the browser. "Add to Home Screen" puts it next to your apps.
+
+- The phone has to be on the **same Wi-Fi** as the PC, and the PC on with Frequency running (the tray is enough).
+- The first time, Windows may ask whether Frequency may communicate on **private networks**. Allow it, or phones can't connect.
+- The link contains a **private key**. Anyone with it on your network can play your library, so don't share it. **New link** makes a fresh one and locks out every phone that used the old one.
+- It works only inside your network, over plain HTTP on port 47800 (or a free one if that's taken). Listening from outside your home, through [Tailscale](https://tailscale.com), is planned.
+- Lock-screen and notification controls work through the browser's Media Session API. iOS may pause videos when the screen locks; audio keeps playing.
 
 ## Use it responsibly
 
@@ -112,7 +123,13 @@ React UI (src/)                         Rust core (src-tauri/src/)
   listen("download://progress") ◀─────  tooling.rs    finds/installs yt-dlp, probes ffmpeg
                                         mini.rs       when the mini player shows, where it sits
                                         discord.rs    Discord Rich Presence over local IPC
+                                        phone/        "Listen on your phone": LAN web server (axum)
+                                          │
+Phone browser (page in src-tauri/phone/)  │  HTTP on your Wi-Fi: /api/library,
+  library, playlists, player ◀────────────┘  /media/<id> and /art/<id> with range requests
 ```
+
+The phone player is a plain HTML/CSS/JS page embedded in the binary. It asks for the library as JSON and streams files by opaque id; the server never accepts a path from the phone and only serves files that are in the library. A key from the QR code becomes an HttpOnly cookie on the first visit; everything else answers 401 without it.
 
 Media plays straight from disk through Tauri's asset protocol (HTTP range requests, so seeking never loads the whole file). The mini player is a second, transparent always-on-top window that mirrors the main player over Tauri events; audio always comes from the main window.
 
@@ -124,7 +141,8 @@ src/                  React + TypeScript UI
   components/         title bar, sidebar, library views, player, settings, context menu
   lib/                playback, mini player sync, Discord status, updates, formatting
   mini/               the mini player window
-src-tauri/            Rust: commands, download jobs, tooling, tray, mini player, Discord
+src-tauri/            Rust: commands, download jobs, tooling, tray, mini player, Discord, phone server
+  phone/              the phone player page (HTML/CSS/JS + icons), embedded at build time
   signing/            code signing hook for release builds (skipped when not set up)
 scripts/              make_icon.py (icon source), build-signed.mjs + release.mjs (releases)
 ```

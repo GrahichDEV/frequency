@@ -75,7 +75,7 @@ pub struct LibraryDoc {
     pub playlists: Vec<Playlist>,
 }
 
-fn download_dir(app: &AppHandle) -> PathBuf {
+pub(crate) fn download_dir(app: &AppHandle) -> PathBuf {
     app.state::<AppState>()
         .download_dir
         .lock()
@@ -110,6 +110,9 @@ pub struct Settings {
     /// Extra folders indexed alongside the media folder (local or SMB/UNC).
     #[serde(default)]
     pub sources: Vec<String>,
+    /// "Listen on your phone": the LAN server runs (and starts with the app).
+    #[serde(default)]
+    pub phone_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -426,7 +429,7 @@ pub fn remove_source(app: AppHandle, path: String) -> Result<Settings, String> {
     Ok(settings)
 }
 
-fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
+pub(crate) fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let file = settings_file(app);
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -442,7 +445,7 @@ fn settings_file(app: &AppHandle) -> PathBuf {
         .join("settings.json")
 }
 
-fn read_settings(app: &AppHandle) -> Settings {
+pub(crate) fn read_settings(app: &AppHandle) -> Settings {
     let default_media_dir = app
         .path()
         .download_dir()
@@ -567,7 +570,7 @@ fn guess_url(path: &str) -> Option<String> {
 }
 
 /// Paths are stored relative to the media folder so the folder is portable.
-fn to_stored(base: &Path, path: &str) -> String {
+pub(crate) fn to_stored(base: &Path, path: &str) -> String {
     let target = Path::new(path);
     match target.strip_prefix(base) {
         Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
@@ -578,7 +581,32 @@ fn to_stored(base: &Path, path: &str) -> String {
 /// Reads the index that lives beside the media, resolving paths to absolute.
 #[tauri::command]
 pub fn load_library(app: AppHandle) -> Result<LibraryDoc, String> {
-    let base = download_dir(&app);
+    let (doc, pruned) = read_library(&app);
+    if pruned {
+        let base = download_dir(&app);
+        let mut stored = LibraryDoc {
+            version: doc.version,
+            items: doc.items.clone(),
+            playlists: doc.playlists.clone(),
+        };
+        for item in &mut stored.items {
+            item.path = to_stored(&base, &item.path);
+        }
+        for playlist in &mut stored.playlists {
+            playlist.paths = playlist.paths.iter().map(|path| to_stored(&base, path)).collect();
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&stored) {
+            let _ = std::fs::write(base.join("library.json"), json);
+        }
+    }
+    Ok(doc)
+}
+
+/// The library with absolute paths and only files that exist, without writing
+/// anything back. The flag says whether entries were dropped for missing files.
+/// Shared with the phone server (phone/server.rs), which only ever reads.
+pub(crate) fn read_library(app: &AppHandle) -> (LibraryDoc, bool) {
+    let base = download_dir(app);
     let doc_path = base.join("library.json");
 
     let mut doc: LibraryDoc = std::fs::read_to_string(&doc_path)
@@ -589,7 +617,7 @@ pub fn load_library(app: AppHandle) -> Result<LibraryDoc, String> {
 
     // One-time migration from the old app-data index (absolute paths).
     if doc.items.is_empty() {
-        if let Some(legacy) = legacy_library_file(&app) {
+        if let Some(legacy) = legacy_library_file(app) {
             if let Ok(raw) = std::fs::read_to_string(&legacy) {
                 if let Ok(items) = serde_json::from_str::<Vec<LibraryItem>>(&raw) {
                     doc.items = items;
@@ -621,11 +649,7 @@ pub fn load_library(app: AppHandle) -> Result<LibraryDoc, String> {
     // instead of resurfacing as a "missing" row. Remote sources come back on scan.
     let before = doc.items.len();
     doc.items.retain(|item| Path::new(&item.path).is_file());
-    if doc.items.len() != before {
-        if let Ok(json) = serde_json::to_string_pretty(&doc) {
-            let _ = std::fs::write(&doc_path, json);
-        }
-    }
+    let pruned = doc.items.len() != before;
 
     let existing: std::collections::HashSet<String> =
         doc.items.iter().map(|item| item.path.clone()).collect();
@@ -635,7 +659,7 @@ pub fn load_library(app: AppHandle) -> Result<LibraryDoc, String> {
     }
     doc.items.sort_by(|a, b| b.added_at.cmp(&a.added_at));
 
-    Ok(doc)
+    (doc, pruned)
 }
 
 #[tauri::command]
