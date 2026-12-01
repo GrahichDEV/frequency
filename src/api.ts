@@ -10,6 +10,7 @@ import type {
   Mode,
   Playlist,
   PhoneStatus,
+  PlaylistInfo,
   ScannedFile,
   SourceInfo,
   Settings,
@@ -23,6 +24,7 @@ export const api = {
   environment: () => invoke<EnvInfo>("get_environment"),
   ensureEngine: () => invoke<ToolInfo>("ensure_ytdlp"),
   info: (url: string) => invoke<VideoInfo>("fetch_info", { url }),
+  playlistInfo: (url: string) => invoke<PlaylistInfo>("playlist_info", { url }),
   channelArt: (channelUrl: string) => invoke<ChannelArt>("channel_art", { channelUrl }),
   settings: () => invoke<Settings>("get_settings"),
   convertToMp3: (path: string, quality: string) =>

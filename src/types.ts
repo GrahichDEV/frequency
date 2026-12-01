@@ -35,6 +35,34 @@ export interface VideoInfo {
   heights: number[];
   hasAudioOnly: boolean;
   isLive: boolean;
+  /** Set when the link is itself a playlist (album, set, …): its number of entries. */
+  playlistCount: number | null;
+}
+
+/** One entry of a playlist listed by `playlist_info` (flat, nothing resolved yet). */
+export interface PlaylistEntry {
+  /** 1-based position in the source playlist. */
+  index: number;
+  id: string | null;
+  url: string | null;
+  title: string;
+  duration: number | null;
+  thumbnail: string | null;
+  channel: string | null;
+  channelUrl: string | null;
+  /** False for private, deleted or otherwise unreachable entries. */
+  available: boolean;
+}
+
+export interface PlaylistInfo {
+  title: string;
+  uploader: string | null;
+  /** Entries in the source (more than `entries.length` when truncated). */
+  count: number;
+  entries: PlaylistEntry[];
+  truncated: boolean;
+  note: string | null;
+  webpageUrl: string | null;
 }
 
 export interface JobProgress {
@@ -185,6 +213,8 @@ export interface Track {
   url?: string | null;
   tags: string[];
   category?: string | null;
+  /** A download waiting for a free slot in the queue. */
+  queued?: boolean;
 }
 
 /** A download in flight — the card exists before the job even starts. */
@@ -194,7 +224,7 @@ export interface PendingDownload {
   url: string;
   mode: Mode;
   quality: string;
-  status: "fetching" | "starting" | "downloading" | "processing" | "error" | "canceled";
+  status: "queued" | "fetching" | "starting" | "downloading" | "processing" | "error" | "canceled";
   percent: number | null;
   title: string | null;
   channel: string | null;
@@ -205,4 +235,11 @@ export interface PendingDownload {
   createdAt: number;
   /** Path of the file this download replaces (re-download in another format). */
   replaces?: string | null;
+  /** Browser context for streams handed over with headers. */
+  headers?: StreamHeaders;
+  /** Title, thumbnail etc. are already known (playlist entries): no info call. */
+  prefetched?: boolean;
+  /** The "Save playlist" batch this download belongs to, and its source position. */
+  batchId?: string | null;
+  batchIndex?: number;
 }

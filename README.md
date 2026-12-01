@@ -19,6 +19,7 @@ Built with [Tauri 2](https://tauri.app), React and Rust · Windows 10/11 · MIT 
 
 - **A music app for your own files.** Library with cards and a track table, playlists with artwork collages, artists grouped by creator, tags and folders.
 - **Save without waiting.** Paste a link into the search box and press <kbd>Enter</kbd>: a card appears at once and a ring fills while it saves in the background, as **MP4** (up to 4K) or **MP3** (320/192/128 kbps). Queue as many as you like. Works with [many sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) via yt-dlp.
+- **Save whole playlists and albums from a link, in their original order.** Paste a playlist link and pick what to keep: everything is checked except unavailable items, things already in your library are not saved twice, and a matching playlist appears in Frequency. Pasting a single item that belongs to a playlist saves just that item and offers "Save all". Playlists download two items at a time (three downloads at most overall), with one progress bar and "Cancel all" for the whole batch.
 - **Plays right there.** Video and audio play inside the window on one stage, with a soft ambient glow taken from the picture, a scrubbable timeline, speed, volume, fullscreen and keyboard shortcuts.
 - **Music that never stops.** When a track ends the next one starts; a playlist starts over from the top.
 - **Mini player.** Close or minimize the window and a small player stays on the desktop: play/pause, stop, next, volume, and a little video screen for videos. Drag it anywhere.
@@ -110,7 +111,7 @@ Frequency\
   artists\            ← cached artist pictures
 ```
 
-File names keep the source's video id so the same item is never saved twice; the app shows clean titles. Crashes, if any, are written to `%LOCALAPPDATA%\Frequency\crash.log`.
+File names keep the source's video id so the same item is never saved twice; the app shows clean titles. A playlist batch lives only while Frequency runs: if you quit in the middle, items that already finished stay in the library and the playlist, the rest is simply not saved (paste the link again to pick them up; finished ones show as "In your library"). Crashes, if any, are written to `%LOCALAPPDATA%\Frequency\crash.log`.
 
 The app identifier is `com.grabbit.desktop` (settings live in `%APPDATA%\com.grabbit.desktop`). It comes from the app's earlier name and is kept so existing installs keep their settings and update in place. For the same reason a library in `Downloads\Grabbit` is moved to `Downloads\Frequency` once on first launch.
 

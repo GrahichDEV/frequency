@@ -7,7 +7,7 @@ import { ArtistAvatar } from "./ArtistAvatar";
 
 const appWindow = getCurrentWindow();
 
-const MP4_QUALITIES = [
+export const MP4_QUALITIES = [
   { value: "1080", label: "1080p" },
   { value: "720", label: "720p" },
   { value: "480", label: "480p" },
@@ -16,7 +16,7 @@ const MP4_QUALITIES = [
   { value: "best", label: "Best" },
 ];
 
-const MP3_QUALITIES = [
+export const MP3_QUALITIES = [
   { value: "320", label: "320 kbps" },
   { value: "192", label: "192 kbps" },
   { value: "128", label: "128 kbps" },
@@ -71,6 +71,12 @@ interface Props {
   onQuality: (quality: string) => void;
   ffmpegAvailable: boolean;
   inputRef: Ref<HTMLInputElement>;
+  /** The pasted link is a whole playlist: Enter opens the "Save playlist" panel. */
+  playlistLink?: boolean;
+  /** The link (or the one just saved) belongs to a playlist: offer to save all of it. */
+  playlistHint?: { count: number | null } | null;
+  onSaveAll?: () => void;
+  onDismissHint?: () => void;
 }
 
 /** Frameless title bar: drag strip, centred search, download options and window controls. */
@@ -90,6 +96,10 @@ export function TitleBar({
   onQuality,
   ffmpegAvailable,
   inputRef,
+  playlistLink = false,
+  playlistHint = null,
+  onSaveAll,
+  onDismissHint,
 }: Props) {
   const [maximized, setMaximized] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -225,8 +235,8 @@ export function TitleBar({
           <button
             type="button"
             className="titlebar-go"
-            title="Download this link"
-            aria-label="Download this link"
+            title={playlistLink ? "Choose what to save from this playlist" : "Download this link"}
+            aria-label={playlistLink ? "Choose what to save from this playlist" : "Download this link"}
             onClick={submit}
           >
             <DownloadIcon size={13} />
@@ -240,6 +250,31 @@ export function TitleBar({
           >
             <CloseIcon size={12} />
           </button>
+        ) : null}
+
+        {playlistHint && onSaveAll ? (
+          <div className="pl-hint" role="group" aria-label="Part of a playlist">
+            <span className="pl-hint-text">Part of a playlist</span>
+            <button
+              type="button"
+              className="pl-hint-go"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onSaveAll}
+            >
+              Save all{playlistHint.count !== null ? ` (${playlistHint.count})` : ""}
+            </button>
+            {onDismissHint ? (
+              <button
+                type="button"
+                className="pl-hint-close"
+                aria-label="Dismiss"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onDismissHint}
+              >
+                <CloseIcon size={10} />
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         {focused && !urlLike && artistHits.length > 0 ? (

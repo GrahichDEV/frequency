@@ -927,6 +927,9 @@ pub struct VideoInfo {
     pub heights: Vec<u32>,
     pub has_audio_only: bool,
     pub is_live: bool,
+    /// Set when the link itself is a playlist (album, set, …): how many entries it has.
+    /// The UI then offers the "Save playlist" panel instead of saving one item.
+    pub playlist_count: Option<u64>,
 }
 
 /// Everything a command needs from the app state, copied out so that no
@@ -1041,7 +1044,7 @@ fn require_tools(snap: &Snapshot) -> Result<ToolInfo, String> {
 // helpers
 // ---------------------------------------------------------------------------
 
-fn clean_error(raw: &str) -> String {
+pub(crate) fn clean_error(raw: &str) -> String {
     let mut text = raw.trim().to_string();
     text = text.trim_start_matches("ERROR:").trim().to_string();
     // Drop a leading module tag such as "[youtube] " that means nothing to a user.
@@ -1126,6 +1129,24 @@ pub async fn fetch_info(app: AppHandle, url: String) -> Result<VideoInfo, String
     let bin = PathBuf::from(tool.path);
 
     tauri::async_runtime::spawn_blocking(move || probe_info(&bin, &url, flags))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Lists a playlist (or album, set, …) without resolving its entries, for the
+/// "Save playlist" panel. See `playlist.rs`.
+#[tauri::command]
+pub async fn playlist_info(
+    app: AppHandle,
+    url: String,
+) -> Result<crate::playlist::PlaylistInfo, String> {
+    let url = validate_url(&url)?;
+    let snap = snapshot(&app);
+    let tool = require_tools(&snap)?;
+    let flags = snap.flags;
+    let bin = PathBuf::from(tool.path);
+
+    tauri::async_runtime::spawn_blocking(move || crate::playlist::load(&bin, &url, flags))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1264,6 +1285,9 @@ fn probe_info(bin: &Path, url: &str, flags: Flags) -> Result<VideoInfo, String> 
     cmd.args([
         "--dump-single-json",
         "--no-playlist",
+        // A link that is a playlist only lists its entries instead of resolving each
+        // one: the answer is "this is a playlist", not the details of every item.
+        "--flat-playlist",
         "--no-warnings",
         "--skip-download",
     ]);
@@ -1301,7 +1325,23 @@ fn probe_info(bin: &Path, url: &str, flags: Flags) -> Result<VideoInfo, String> 
 }
 
 fn parse_info(value: Value) -> Result<VideoInfo, String> {
-    let video = if value.get("_type").and_then(|t| t.as_str()) == Some("playlist") {
+    let playlist_count = if value.get("_type").and_then(|t| t.as_str()) == Some("playlist") {
+        let listed = value
+            .get("entries")
+            .and_then(|e| e.as_array())
+            .map(|list| list.len() as u64)
+            .unwrap_or(0);
+        Some(
+            value
+                .get("playlist_count")
+                .and_then(|c| c.as_u64())
+                .unwrap_or(listed)
+                .max(listed),
+        )
+    } else {
+        None
+    };
+    let video = if playlist_count.is_some() {
         value
             .get("entries")
             .and_then(|e| e.as_array())
@@ -1402,6 +1442,7 @@ fn parse_info(value: Value) -> Result<VideoInfo, String> {
             .get("is_live")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        playlist_count,
     })
 }
 #[cfg(test)]

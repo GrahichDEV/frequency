@@ -12,12 +12,15 @@ import type {
   Mode,
   PendingDownload,
   Playlist,
+  PlaylistEntry,
+  PlaylistInfo,
   ScannedFile,
   StreamHeaders,
   Track,
 } from "./types";
 import { cleanTitle, formatBytes } from "./lib/format";
 import { useTauriEvent } from "./lib/useTauriEvent";
+import { classifyLink } from "./lib/links";
 import { usePlayback } from "./lib/usePlayback";
 import { useMiniPlayer } from "./lib/useMiniPlayer";
 import { MINI_ENABLED_KEY, MINI_VIDEO_KEY } from "./mini/protocol";
@@ -35,6 +38,7 @@ import { PlaylistView } from "./components/PlaylistView";
 import { SettingsView } from "./components/SettingsView";
 import { ArtistAvatar } from "./components/ArtistAvatar";
 import { PlayerBar } from "./components/PlayerBar";
+import { PlaylistSaveSheet, type PlaylistSaveRequest } from "./components/PlaylistSaveSheet";
 import {
   CloseIcon,
   CopyIcon,
@@ -56,6 +60,39 @@ import { REDOWNLOAD_OPTIONS } from "./components/RedownloadMenu";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 const URL_LIKE = /^(https?:\/\/|[\w-]+\.[a-z]{2,}\/)/i;
+
+/** yt-dlp processes the download queue runs at once, and per "Save playlist" batch. */
+const MAX_ACTIVE_DOWNLOADS = 3;
+const MAX_ACTIVE_PER_BATCH = 2;
+
+/**
+ * A "Save playlist" run: its downloads go through the normal queue, and each finished
+ * one is put into the Frequency playlist at its position in the source playlist.
+ * Lives in memory only: closing the app mid-batch drops the items not started or not
+ * finished yet; finished ones are already in library.json and the playlist.
+ */
+interface PlaylistBatch {
+  id: string;
+  name: string;
+  playlistId: string | null;
+  /** Downloads in this batch (entries already in the library are not counted). */
+  total: number;
+  done: number;
+  failed: number;
+  skipped: number;
+  inLibrary: number;
+  unavailable: number;
+  /** Library path → 1-based source position, for ordering inside the playlist. */
+  positions: Map<string, number>;
+}
+
+/** Inserts `path` into a playlist so batch items stay in source order. */
+function placeInPlaylist(paths: string[], path: string, index: number, positions: Map<string, number>): string[] {
+  const rest = paths.filter((entry) => entry !== path);
+  const before = rest.findIndex((entry) => (positions.get(entry) ?? -1) > index);
+  if (before === -1) return [...rest, path];
+  return [...rest.slice(0, before), path, ...rest.slice(before)];
+}
 
 type View =
   | { kind: "library" }
@@ -140,6 +177,7 @@ function trackFromPending(download: PendingDownload): Track {
     missing: false,
     url: download.url,
     tags: [],
+    queued: download.status === "queued",
   };
 }
 
@@ -541,9 +579,46 @@ export default function App() {
   );
 
 
+  // ---- "Save playlist" batches ----------------------------------------------
+  const batchesRef = useRef<Map<string, PlaylistBatch>>(new Map());
+  const [batchView, setBatchView] = useState<PlaylistBatch[]>([]);
+  /** Local ids of downloads that are settled (finished, failed, canceled): counted once. */
+  const settledRef = useRef<Set<string>>(new Set());
+
+  const touchBatches = useCallback(() => {
+    setBatchView([...batchesRef.current.values()].map((batch) => ({ ...batch })));
+  }, []);
+
+  const endBatch = useCallback(
+    (batch: PlaylistBatch, stopped = false) => {
+      batchesRef.current.delete(batch.id);
+      touchBatches();
+      const parts = [`Saved ${batch.done}`];
+      if (batch.inLibrary) parts.push(`${batch.inLibrary} already in your library`);
+      if (batch.failed) parts.push(`${batch.failed} failed`);
+      if (batch.skipped) parts.push(`${batch.skipped} canceled`);
+      if (batch.unavailable) parts.push(`${batch.unavailable} unavailable`);
+      notify(`${stopped ? "Stopped " : ""}“${batch.name}”: ${parts.join(" · ")}`);
+    },
+    [notify, touchBatches],
+  );
+
+  const batchStep = useCallback(
+    (batchId: string, outcome: "done" | "failed" | "skipped") => {
+      const batch = batchesRef.current.get(batchId);
+      if (!batch) return;
+      batch[outcome] += 1;
+      if (batch.done + batch.failed + batch.skipped >= batch.total) endBatch(batch);
+      else touchBatches();
+    },
+    [endBatch, touchBatches],
+  );
+
   const finishDownload = useCallback(
     (entry: PendingDownload, snapshot: JobProgress) => {
       if (!snapshot.filePath) return;
+      if (settledRef.current.has(entry.id)) return;
+      settledRef.current.add(entry.id);
       const item: LibraryItem = {
         id: snapshot.jobId,
         path: snapshot.filePath,
@@ -557,6 +632,22 @@ export default function App() {
         addedAt: Date.now(),
         url: entry.url,
       };
+
+      // A playlist batch item goes into its Frequency playlist at its source position.
+      // The playlist ref is updated first, so the library save below writes both.
+      const batch = entry.batchId ? batchesRef.current.get(entry.batchId) : undefined;
+      if (batch?.playlistId && entry.batchIndex !== undefined) {
+        const index = entry.batchIndex;
+        batch.positions.set(item.path, index);
+        const nextLists = playlistsRef.current.map((playlist) =>
+          playlist.id === batch.playlistId
+            ? { ...playlist, paths: placeInPlaylist(playlist.paths, item.path, index, batch.positions) }
+            : playlist,
+        );
+        playlistsRef.current = nextLists;
+        setPlaylists(nextLists);
+      }
+
       setLibrary((current) => {
         const next = [
           item,
@@ -581,12 +672,24 @@ export default function App() {
         });
       }
       setPending((current) => current.filter((row) => row.id !== entry.id));
-      notify(`“${item.title}” is in your library`);
+      if (entry.batchId) batchStep(entry.batchId, "done");
+      else notify(`“${item.title}” is in your library`);
       if (entry.channel) {
         upsertArtist(entry.channel, { channelUrl: entry.channelUrl ?? null });
       }
     },
-    [persist, notify, upsertArtist],
+    [persist, notify, upsertArtist, batchStep],
+  );
+
+  /** A batch item that failed or was canceled: dropped from the list and counted. */
+  const settleBatchFailure = useCallback(
+    (entry: PendingDownload, outcome: "failed" | "skipped") => {
+      if (!entry.batchId || settledRef.current.has(entry.id)) return;
+      settledRef.current.add(entry.id);
+      setPending((current) => current.filter((row) => row.id !== entry.id));
+      batchStep(entry.batchId, outcome);
+    },
+    [batchStep],
   );
 
   useTauriEvent<JobProgress>("download://progress", (snapshot) => {
@@ -600,6 +703,10 @@ export default function App() {
     }
 
     if (snapshot.status === "error" || snapshot.status === "canceled") {
+      if (entry.batchId) {
+        settleBatchFailure(entry, snapshot.status === "error" ? "failed" : "skipped");
+        return;
+      }
       setPending((current) =>
         current.map((row) =>
           row.id === entry.id
@@ -629,25 +736,27 @@ export default function App() {
   });
 
   // ---- queueing a download -------------------------------------------------
+  // A pasted link becomes a "queued" card at once; the scheduler below starts at most
+  // MAX_ACTIVE_DOWNLOADS of them (MAX_ACTIVE_PER_BATCH per playlist batch) at a time.
   const queueDownload = useCallback(
-      async (raw: string, formatOverride?: Mode, qualityOverride?: string, replacePath?: string, headers?: StreamHeaders) => {
+    (raw: string, formatOverride?: Mode, qualityOverride?: string, replacePath?: string, headers?: StreamHeaders) => {
       const url = raw.trim();
       if (!url) return;
       const targetMode = formatOverride ?? addMode;
-      const targetQuality = qualityOverride ?? (targetMode === "mp3" ? "320" : addQuality);
+      const targetQuality =
+        qualityOverride ?? (targetMode === addMode ? addQuality : targetMode === "mp3" ? "320" : "1080");
       if (!ready) {
         setEngineError("The download engine is still starting up.");
         return;
       }
 
-      const localId = `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
       const entry: PendingDownload = {
-        id: localId,
+        id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
         jobId: null,
         url,
         mode: targetMode,
         quality: targetQuality,
-        status: "fetching",
+        status: "queued",
         percent: null,
         title: null,
         channel: null,
@@ -656,71 +765,125 @@ export default function App() {
         error: null,
         createdAt: Date.now(),
         replaces: replacePath ?? null,
+        headers,
       };
 
       setPending((current) => [entry, ...current]);
       searchInputRef.current?.blur();
+    },
+    [addMode, addQuality, ready],
+  );
+
+  /** Opens the "Save playlist" panel; set further down, used when a link turns out to be one. */
+  const openPlaylistRef = useRef<(url: string) => void>(() => undefined);
+
+  const runDownload = useCallback(
+    async (localId: string) => {
+      const entry = pendingRef.current.find((row) => row.id === localId);
+      if (!entry) return;
+      const alive = () =>
+        !settledRef.current.has(localId) && pendingRef.current.some((row) => row.id === localId);
+      const patch = (changes: Partial<PendingDownload>) =>
+        setPending((current) => current.map((row) => (row.id === localId ? { ...row, ...changes } : row)));
 
       try {
-        const info = await api.info(url);
-        if (!pendingRef.current.some((row) => row.id === localId)) return;
-        notify(`Downloading “${info.title}”`);
+        let target = entry.url;
+        if (entry.prefetched) {
+          patch({ status: "starting" });
+        } else {
+          patch({ status: "fetching" });
+          const info = await api.info(entry.url);
+          if (!alive()) return;
 
-        setPending((current) =>
-          current.map((row) =>
-            row.id === localId
-              ? {
-                  ...row,
-                  title: cleanTitle(info.title),
-                  channel: info.uploader,
-        channelUrl: info.channelUrl ?? null,
-                  thumbnail: info.thumbnail,
-                  duration: info.duration,
-                  status: "starting",
-                }
-              : row,
-          ),
-        );
+          // The link is a playlist (album, set, …): let the user choose what to save.
+          if (info.playlistCount !== null && !entry.replaces) {
+            settledRef.current.add(localId);
+            setPending((current) => current.filter((row) => row.id !== localId));
+            openPlaylistRef.current(entry.url);
+            return;
+          }
 
-        const started = await api.start(info.webpageUrl ?? url, entry.mode, entry.quality, headers);
+          notify(`Downloading “${info.title}”`);
+          patch({
+            title: cleanTitle(info.title),
+            channel: info.uploader,
+            channelUrl: info.channelUrl ?? null,
+            thumbnail: info.thumbnail,
+            duration: info.duration,
+            status: "starting",
+          });
+          target = info.webpageUrl ?? entry.url;
+        }
+
+        const started = await api.start(target, entry.mode, entry.quality, entry.headers);
+        if (!alive()) {
+          // Canceled while the process was being started.
+          void api.cancel(started.id).catch(() => undefined);
+          return;
+        }
         jobLocalRef.current.set(started.id, localId);
-
-        setPending((current) =>
-          current.map((row) => (row.id === localId ? { ...row, jobId: started.id } : row)),
-        );
+        patch({ jobId: started.id });
 
         const snapshot = await api.status(started.id).catch(() => null);
-        if (snapshot) {
-          const current = pendingRef.current.find((row) => row.id === localId);
-          if (current) {
-            jobLocalRef.current.set(started.id, localId);
-            if (snapshot.status === "completed") finishDownload(current, snapshot);
-            else {
-              setPending((rows) =>
-                rows.map((row) =>
-                  row.id === localId
-                    ? {
-                        ...row,
-                        status: snapshot.status === "processing" ? "processing" : "downloading",
-                        percent: snapshot.percent,
-                      }
-                    : row,
-                ),
-              );
-            }
+        const current = pendingRef.current.find((row) => row.id === localId);
+        if (snapshot && current) {
+          if (snapshot.status === "completed") finishDownload(current, snapshot);
+          else if (snapshot.status === "error" || snapshot.status === "canceled") {
+            if (current.batchId) settleBatchFailure(current, snapshot.status === "error" ? "failed" : "skipped");
+            else patch({ status: snapshot.status, error: snapshot.error ?? "Download failed." });
+          } else {
+            patch({
+              status: snapshot.status === "processing" ? "processing" : "downloading",
+              percent: snapshot.percent,
+            });
           }
         }
       } catch (cause) {
+        const current = pendingRef.current.find((row) => row.id === localId);
+        if (!current) return;
+        if (current.batchId) {
+          settleBatchFailure(current, "failed");
+          return;
+        }
         notify(String(cause));
-        setPending((current) =>
-          current.map((row) =>
-            row.id === localId ? { ...row, status: "error", error: String(cause) } : row,
-          ),
-        );
+        patch({ status: "error", error: String(cause) });
       }
     },
-    [addMode, addQuality, ready, finishDownload],
+    [notify, finishDownload, settleBatchFailure],
   );
+
+  // The scheduler: whenever the list changes, start queued downloads while slots are free.
+  const launchedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const ids = new Set(pending.map((row) => row.id));
+    for (const id of launchedRef.current) if (!ids.has(id)) launchedRef.current.delete(id);
+
+    const running = (row: PendingDownload) =>
+      launchedRef.current.has(row.id) && row.status !== "error" && row.status !== "canceled";
+    let active = 0;
+    const perBatch = new Map<string, number>();
+    for (const row of pending) {
+      if (!running(row)) continue;
+      active += 1;
+      if (row.batchId) perBatch.set(row.batchId, (perBatch.get(row.batchId) ?? 0) + 1);
+    }
+    if (active >= MAX_ACTIVE_DOWNLOADS) return;
+
+    const waiting = pending
+      .filter((row) => row.status === "queued" && !launchedRef.current.has(row.id))
+      .sort((a, b) => a.createdAt - b.createdAt || (a.batchIndex ?? 0) - (b.batchIndex ?? 0));
+    for (const row of waiting) {
+      if (active >= MAX_ACTIVE_DOWNLOADS) break;
+      if (row.batchId) {
+        const inBatch = perBatch.get(row.batchId) ?? 0;
+        if (inBatch >= MAX_ACTIVE_PER_BATCH) continue;
+        perBatch.set(row.batchId, inBatch + 1);
+      }
+      launchedRef.current.add(row.id);
+      active += 1;
+      void runDownload(row.id);
+    }
+  }, [pending, runDownload]);
 
   const [conversion, setConversion] = useState<{
     title: string;
@@ -861,8 +1024,13 @@ export default function App() {
       void api.cancel(entry.jobId).catch(() => undefined);
       jobLocalRef.current.delete(entry.jobId);
     }
+    if (entry.batchId) {
+      settleBatchFailure(entry, "skipped");
+      return;
+    }
+    settledRef.current.add(entry.id);
     setPending((current) => current.filter((row) => row.id !== entry.id));
-  }, []);
+  }, [settleBatchFailure]);
 
   // ---- derived lists -------------------------------------------------------
   const tracks = useMemo(
@@ -1281,6 +1449,221 @@ export default function App() {
     [notify],
   );
 
+
+  // ---- "Save playlist" panel -----------------------------------------------
+  const [sheet, setSheet] = useState<{ url: string; info: PlaylistInfo | null; error: string | null } | null>(
+    null,
+  );
+  /** Listed playlists by link, so the "Save all" hint and the panel share one yt-dlp call. */
+  const playlistCacheRef = useRef<Map<string, { at: number; promise: Promise<PlaylistInfo> }>>(new Map());
+
+  const loadPlaylist = useCallback((url: string) => {
+    const cache = playlistCacheRef.current;
+    const hit = cache.get(url);
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.promise;
+    const promise = api.playlistInfo(url);
+    cache.set(url, { at: Date.now(), promise });
+    promise.catch(() => cache.delete(url));
+    return promise;
+  }, []);
+
+  const openPlaylistSheet = useCallback(
+    (url: string) => {
+      setSheet({ url, info: null, error: null });
+      loadPlaylist(url).then(
+        (info) => setSheet((current) => (current?.url === url ? { ...current, info } : current)),
+        (cause) =>
+          setSheet((current) =>
+            current?.url === url ? { ...current, error: String(cause) || "Could not open that playlist." } : current,
+          ),
+      );
+    },
+    [loadPlaylist],
+  );
+  openPlaylistRef.current = openPlaylistSheet;
+
+  /** Library copies of a playlist entry: same link, or the same id in the link or file name. */
+  const libraryMatches = useCallback(
+    (entry: PlaylistEntry): LibraryItem[] =>
+      library.filter(
+        (item) =>
+          item.size !== null &&
+          ((entry.url !== null && item.url === entry.url) ||
+            (entry.id !== null && (youtubeIdOf(item) === entry.id || item.path.includes(`[${entry.id}]`)))),
+      ),
+    [library],
+  );
+
+  /** The library copy of a playlist entry, preferring the requested format. */
+  const findInLibrary = useCallback(
+    (entry: PlaylistEntry, mode: Mode): LibraryItem | null => {
+      const matches = libraryMatches(entry);
+      return matches.find((item) => item.mode === mode) ?? matches[0] ?? null;
+    },
+    [libraryMatches],
+  );
+
+  const startPlaylistBatch = useCallback(
+    (request: PlaylistSaveRequest) => {
+      if (!ready) {
+        setEngineError("The download engine is still starting up.");
+        return;
+      }
+      const batchId = `batch-${Date.now().toString(36)}`;
+      // Source positions of everything from this playlist the library has, so new items
+      // also land in order next to ones an existing playlist got from an earlier save.
+      const positions = new Map<string, number>();
+      for (const entry of request.info.entries) {
+        for (const item of libraryMatches(entry)) positions.set(item.path, entry.index);
+      }
+      const owned: { path: string; index: number }[] = [];
+      const fresh: PlaylistEntry[] = [];
+      for (const entry of request.entries) {
+        const hit = findInLibrary(entry, request.mode);
+        if (hit) {
+          owned.push({ path: hit.path, index: entry.index });
+          positions.set(hit.path, entry.index);
+        } else if (entry.url) {
+          fresh.push(entry);
+        }
+      }
+
+      // The Frequency playlist exists right away, with what the library already has.
+      let playlistId: string | null = null;
+      let name = request.info.title;
+      if (request.playlist) {
+        name = request.playlist.name;
+        const existingId = request.playlist.existingId;
+        let lists = playlistsRef.current;
+        const target = existingId ? lists.find((playlist) => playlist.id === existingId) : undefined;
+        if (existingId && target) {
+          playlistId = existingId;
+          name = target.name;
+          lists = lists.map((playlist) =>
+            playlist.id === existingId
+              ? {
+                  ...playlist,
+                  paths: owned.reduce(
+                    (paths, own) =>
+                      paths.includes(own.path) ? paths : placeInPlaylist(paths, own.path, own.index, positions),
+                    playlist.paths,
+                  ),
+                }
+              : playlist,
+          );
+        } else {
+          playlistId = `pl-${Date.now().toString(36)}`;
+          lists = [
+            ...lists,
+            { id: playlistId, name, createdAt: Date.now(), paths: [...new Set(owned.map((own) => own.path))] },
+          ];
+        }
+        playlistsRef.current = lists;
+        setPlaylists(lists);
+        persist(libraryRef.current, lists);
+      }
+
+      const now = Date.now();
+      const rows: PendingDownload[] = fresh.map((entry) => ({
+        id: `local-${now.toString(36)}-${entry.index}-${Math.random().toString(36).slice(2, 6)}`,
+        jobId: null,
+        url: entry.url as string,
+        mode: request.mode,
+        quality: request.quality,
+        status: "queued",
+        percent: null,
+        title: cleanTitle(entry.title),
+        channel: entry.channel ?? request.info.uploader,
+        channelUrl: entry.channelUrl,
+        thumbnail: entry.thumbnail,
+        duration: entry.duration,
+        error: null,
+        createdAt: now,
+        prefetched: true,
+        batchId,
+        batchIndex: entry.index,
+      }));
+
+      const batch: PlaylistBatch = {
+        id: batchId,
+        name,
+        playlistId,
+        total: rows.length,
+        done: 0,
+        failed: 0,
+        skipped: 0,
+        inLibrary: owned.length,
+        unavailable: request.info.entries.filter((entry) => !entry.available).length,
+        positions,
+      };
+      setSheet(null);
+      batchesRef.current.set(batchId, batch);
+      if (rows.length === 0) {
+        endBatch(batch);
+        return;
+      }
+      touchBatches();
+      setPending((current) => [...rows, ...current]);
+    },
+    [ready, findInLibrary, libraryMatches, persist, endBatch, touchBatches],
+  );
+
+  const cancelBatch = useCallback(
+    (batchId: string) => {
+      const batch = batchesRef.current.get(batchId);
+      if (!batch) return;
+      const rows = pendingRef.current.filter((row) => row.batchId === batchId && !settledRef.current.has(row.id));
+      for (const row of rows) {
+        settledRef.current.add(row.id);
+        if (row.jobId) {
+          void api.cancel(row.jobId).catch(() => undefined);
+          jobLocalRef.current.delete(row.jobId);
+        }
+      }
+      batch.skipped += rows.length;
+      setPending((current) => current.filter((row) => row.batchId !== batchId));
+      endBatch(batch, true);
+    },
+    [endBatch],
+  );
+
+  // "Part of a playlist — Save all (N)" next to the search box, for an item opened
+  // from a playlist. It stays a while after Enter so the single save is not blocked.
+  const [playlistHint, setPlaylistHint] = useState<{ url: string; count: number | null } | null>(null);
+  const linkKind = useMemo(() => (urlLike ? classifyLink(query.trim()) : null), [query, urlLike]);
+
+  useEffect(() => {
+    const text = query.trim();
+    if (linkKind?.kind === "item-in-playlist") {
+      setPlaylistHint((current) => (current?.url === text ? current : { url: text, count: null }));
+      const timer = window.setTimeout(() => {
+        loadPlaylist(text).then(
+          (info) =>
+            setPlaylistHint((current) => (current?.url === text ? { ...current, count: info.count } : current)),
+          () => setPlaylistHint((current) => (current?.url === text ? null : current)),
+        );
+      }, 350);
+      return () => window.clearTimeout(timer);
+    }
+    if (text) {
+      setPlaylistHint(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setPlaylistHint(null), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [query, linkKind, loadPlaylist]);
+
+  const batchProgress = useCallback(
+    (batch: PlaylistBatch) => {
+      if (batch.total === 0) return 100;
+      const running = pending
+        .filter((row) => row.batchId === batch.id)
+        .reduce((sum, row) => sum + (row.status === "processing" ? 1 : (row.percent ?? 0) / 100), 0);
+      const settled = batch.done + batch.failed + batch.skipped;
+      return Math.min(100, ((settled + running) / batch.total) * 100);
+    },
+    [pending],
+  );
 
   const focusAddBar = useCallback(() => {
     setSidebarOpen(true);
@@ -1942,9 +2325,21 @@ export default function App() {
           setView({ kind: "library" });
         }}
         onDownloadUrl={(url) => {
-          void queueDownload(url);
+          if (classifyLink(url).kind === "playlist") openPlaylistSheet(url);
+          else queueDownload(url);
           setQuery("");
         }}
+        playlistLink={linkKind?.kind === "playlist"}
+        playlistHint={
+          playlistHint && (!query.trim() || query.trim() === playlistHint.url) ? playlistHint : null
+        }
+        onSaveAll={() => {
+          if (!playlistHint) return;
+          openPlaylistSheet(playlistHint.url);
+          setPlaylistHint(null);
+          setQuery("");
+        }}
+        onDismissHint={() => setPlaylistHint(null)}
         mode={addMode}
         onMode={setAddMode}
         quality={addQuality}
@@ -2128,6 +2523,47 @@ export default function App() {
           <span className="convert-track">
             <span style={{ width: `${Math.round(conversion.percent)}%` }} />
           </span>
+        </div>
+      ) : null}
+
+      {sheet ? (
+        <PlaylistSaveSheet
+          key={sheet.url}
+          info={sheet.info}
+          error={sheet.error}
+          defaultMode={addMode}
+          defaultQuality={addQuality}
+          ffmpegAvailable={Boolean(env?.ffmpeg)}
+          playlists={playlists}
+          findInLibrary={findInLibrary}
+          onClose={() => setSheet(null)}
+          onRetry={() => {
+            playlistCacheRef.current.delete(sheet.url);
+            openPlaylistSheet(sheet.url);
+          }}
+          onSave={startPlaylistBatch}
+        />
+      ) : null}
+
+      {batchView.length > 0 ? (
+        <div className="batch-stack">
+          {batchView.map((batch) => {
+            const percent = batchProgress(batch);
+            return (
+              <div key={batch.id} className="batch-bar" role="status" aria-live="polite">
+                <span className="convert-spinner" />
+                <span className="batch-text">
+                  Saving “{batch.name}”: {batch.done + batch.failed + batch.skipped} / {batch.total}
+                </span>
+                <button type="button" className="batch-cancel" onClick={() => cancelBatch(batch.id)}>
+                  Cancel all
+                </button>
+                <span className="convert-track">
+                  <span style={{ width: `${Math.round(percent)}%` }} />
+                </span>
+              </div>
+            );
+          })}
         </div>
       ) : null}
 

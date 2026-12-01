@@ -5,6 +5,7 @@ mod jobs;
 mod media_meta;
 mod mini;
 mod phone;
+mod playlist;
 mod tooling;
 mod sources;
 
@@ -233,6 +234,7 @@ pub fn run() {
             commands::set_media_dir,
             commands::ensure_ytdlp,
             commands::fetch_info,
+            commands::playlist_info,
             commands::channel_art,
             commands::load_artists,
             commands::save_artists,

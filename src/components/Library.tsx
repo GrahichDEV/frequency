@@ -67,6 +67,7 @@ function Thumb({ track, className }: { track: Track; className: string }) {
 function subLine(track: Track): string {
   if (track.status === "error") return track.error ?? "Download failed";
   if (track.status === "pending") {
+    if (track.queued) return "Waiting in line…";
     if (track.percent === null) return track.title ? "Preparing…" : "Fetching link…";
     return `${Math.round(track.percent)}% of the download`;
   }

@@ -200,7 +200,9 @@ export function Sidebar({
                         {failed
                           ? (track.error ?? "Failed")
                           : live
-                            ? track.percent !== null
+                            ? track.queued
+                              ? "Waiting in line…"
+                              : track.percent !== null
                               ? `${Math.round(track.percent)}% · downloading`
                               : "Preparing…"
                             : (track.channel ?? (track.mode === "mp3" ? "Audio" : "Video")) +
