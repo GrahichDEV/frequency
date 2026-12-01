@@ -1,3 +1,4 @@
+mod addons;
 mod commands;
 mod crash_log;
 mod discord;
@@ -83,6 +84,13 @@ pub fn run() {
         .manage(discord::DiscordState::default())
         // "Listen on your phone" LAN server (off unless the user turned it on).
         .manage(phone::PhoneState::default())
+        // Add-ons ask for media through http://addon.localhost/<id>/v1/... (addons/mod.rs).
+        .register_asynchronous_uri_scheme_protocol("addon", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(addons::protocol(&app, &request));
+            });
+        })
         .on_window_event(|window, event| {
             use tauri::WindowEvent;
             let app = window.app_handle();
@@ -208,6 +216,8 @@ pub fn run() {
 
             // Needs AppState (the library folder), so only after it is managed.
             phone::restore(app.handle());
+            // Starts enabled add-ons in the background (they get the library folder).
+            addons::init(app.handle());
 
             // The windows are created only now (`"create": false` in tauri.conf.json).
             // Tauri builds configured windows *before* this setup hook runs, so their
@@ -252,7 +262,19 @@ pub fn run() {
             phone::phone_status,
             phone::phone_set_enabled,
             phone::phone_new_key,
+            addons::addons_list,
+            addons::addons_inspect,
+            addons::addons_install,
+            addons::addons_set_enabled,
+            addons::addons_remove,
+            addons::addons_set_settings,
+            addons::addons_call,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Frequency");
+        .build(tauri::generate_context!())
+        .expect("error while building Frequency")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                addons::shutdown(app);
+            }
+        });
 }

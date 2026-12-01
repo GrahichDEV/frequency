@@ -520,6 +520,7 @@ pub fn set_media_dir(app: AppHandle, path: String) -> Result<Settings, String> {
     let _ = app
         .asset_protocol_scope()
         .allow_directory(&target, true);
+    crate::addons::library_changed(&app);
 
     Ok(settings)
 }
@@ -970,6 +971,11 @@ fn tool_flags(state: &AppState) -> Flags {
         js_runtimes: cache.js_runtimes,
         remote_components: cache.remote_components,
     }
+}
+
+/// The ffmpeg Frequency itself uses, handed to add-ons as `FREQUENCY_FFMPEG`.
+pub(crate) fn ffmpeg_for_addons(app: &AppHandle) -> Option<PathBuf> {
+    app.try_state::<AppState>().and_then(|state| ffmpeg_path(&state))
 }
 
 fn ffmpeg_path(state: &AppState) -> Option<PathBuf> {

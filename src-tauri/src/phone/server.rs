@@ -160,6 +160,8 @@ pub async fn serve(listener: std::net::TcpListener, shared: Arc<Shared>, stopped
         .route("/api/library", get(library))
         .route("/media/{id}", get(media))
         .route("/art/{id}", get(art))
+        // Media from a running add-on, same proxy as the desktop's addon:// protocol.
+        .route("/addon/{id}/{*rest}", get(addon))
         .fallback(|| async { not_found() })
         .layer(middleware::from_fn_with_state(shared.clone(), guard))
         .layer(middleware::from_fn(security_headers))
@@ -343,6 +345,48 @@ async fn art(State(shared): State<Arc<Shared>>, UrlPath(id): UrlPath<String>, re
         Some(path) => send_file(&path, request, "private, max-age=86400").await,
         None => not_found(),
     }
+}
+
+/// `/addon/<id>/v1/...`: proxied GET (with Range) to a running add-on. The phone's
+/// own key never reaches the add-on: a `k=` query pair is dropped.
+async fn addon(
+    State(shared): State<Arc<Shared>>,
+    UrlPath((id, rest)): UrlPath<(String, String)>,
+    request: Request,
+) -> Response {
+    let mut path = format!("/{rest}");
+    let query: Vec<&str> = request
+        .uri()
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !pair.starts_with("k="))
+        .collect();
+    if !query.is_empty() {
+        path.push('?');
+        path.push_str(&query.join("&"));
+    }
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let app = shared.app.clone();
+    let media = tauri::async_runtime::spawn_blocking(move || {
+        crate::addons::fetch_media(&app, &id, &path, range.as_deref())
+    })
+    .await;
+    let Ok(media) = media else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "The add-on request failed").into_response();
+    };
+    let mut response = Response::new(Body::from(media.body));
+    *response.status_mut() = StatusCode::from_u16(media.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    for (name, value) in media.headers {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
 }
 
 /// Range requests (206), content type and conditional requests come from ServeFile.

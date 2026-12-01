@@ -1,0 +1,28 @@
+{
+  "manifest": 1,
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "author": "Frequency contributors",
+  "description": "An example add-on. It shows a greeting in Settings and serves a small text file, so you can see how add-ons work.",
+  "homepage": "https://github.com/GrahichDEV/frequency/blob/main/docs/addons.md",
+  "minFrequency": "0.4.0",
+  "api": 1,
+  "entry": { "windows-x86_64": "hello.exe" },
+  "capabilities": ["example"],
+  "settings": [
+    { "key": "greeting", "type": "string", "label": "Greeting", "hint": "The first word of the message.", "default": "Hello" },
+    { "key": "shout", "type": "bool", "label": "Shout", "hint": "Write the message in capitals.", "default": false },
+    {
+      "key": "ending",
+      "type": "choice",
+      "label": "Ending",
+      "default": "!",
+      "options": [
+        { "value": "!", "label": "Exclamation mark" },
+        { "value": ".", "label": "Full stop" },
+        { "value": "…", "label": "Ellipsis" }
+      ]
+    }
+  ]
+}

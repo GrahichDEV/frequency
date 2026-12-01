@@ -1,0 +1,232 @@
+# Add-ons
+
+Add-ons are separate programs that add features to Frequency. They are distributed on their own, as a `.zip` package, and installed from **Settings → Add-ons → Install add-on…**. Frequency starts each enabled add-on as a child process on the same PC and talks to it over HTTP on `127.0.0.1`.
+
+This document is the reference for add-on authors and for anyone reviewing how add-ons are run. The example add-on in [`addons/hello/`](../addons/hello) implements everything described here in about 250 lines of Rust.
+
+- [Concepts](#concepts)
+- [The package](#the-package)
+- [Manifest reference](#manifest-reference)
+- [Lifecycle](#lifecycle)
+- [Environment variables](#environment-variables)
+- [Protocol v1](#protocol-v1)
+- [Capabilities](#capabilities)
+- [How Frequency reaches an add-on](#how-frequency-reaches-an-add-on)
+- [Security model](#security-model)
+- [Building and packing the example](#building-and-packing-the-example)
+- [Versioning rules](#versioning-rules)
+
+## Concepts
+
+| Term | Meaning |
+| --- | --- |
+| **Add-on** | A program plus a `manifest.json`, packed as a `.zip`. Written in any language. |
+| **Host** | The part of Frequency that installs, starts, watches and stops add-ons (`src-tauri/src/addons/`). |
+| **Capability** | A named feature an add-on offers (`example`, `link-player`). The UI looks for capabilities, never for particular add-ons. |
+| **Protocol** | The HTTP API between Frequency and an add-on. Versioned by the manifest's `api` field; this document describes version **1**. |
+
+An add-on owns no UI of its own inside Frequency. It offers capabilities; Frequency decides how to present them. Settings are declared in the manifest and rendered by Frequency.
+
+## The package
+
+A package is a `.zip` file with `manifest.json` **at the root** and the add-on's files next to it:
+
+```
+hello-1.0.0.zip
+  manifest.json
+  hello.exe
+```
+
+Limits, checked before and during extraction:
+
+| Limit | Value |
+| --- | --- |
+| Package size | 200 MB |
+| Entries (files and folders) | 2000 |
+| Unpacked size | 1 GB |
+| `manifest.json` size | 256 KB |
+
+Entry names must be relative paths: no absolute paths, drive letters, `..`, empty or `.` components, reserved Windows names (`CON`, `NUL`, …), names ending in a dot or space, or symbolic links. The same name may not appear twice. A package that breaks any of these rules is rejected as a whole; nothing is installed.
+
+Installing unpacks into a staging folder next to the install folder, checks the unpacked manifest again, and then renames the folder into place, so an install either completes or leaves the previous version untouched.
+
+### Where things live
+
+All paths are inside Frequency's app data folder (`%APPDATA%\com.grabbit.desktop` on Windows):
+
+| Path | Contents |
+| --- | --- |
+| `addons/<id>/` | The unpacked package. Replaced as a whole on update. Treat it as read-only. |
+| `addons-data/<id>/` | The add-on's own data (caches, databases). Kept across updates; on removal the user chooses whether to keep it (default: keep). |
+| `addons.json` | `{ "<id>": { "enabled": true, "settings": { … } } }`, written by Frequency. |
+
+## Manifest reference
+
+```json
+{
+  "manifest": 1,
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "author": "Frequency contributors",
+  "description": "An example add-on.",
+  "homepage": "https://example.org/hello",
+  "minFrequency": "0.4.0",
+  "api": 1,
+  "entry": { "windows-x86_64": "hello.exe" },
+  "capabilities": ["example"],
+  "settings": [
+    { "key": "greeting", "type": "string", "label": "Greeting", "hint": "The first word.", "default": "Hello" },
+    { "key": "shout", "type": "bool", "label": "Shout", "default": false },
+    { "key": "ending", "type": "choice", "label": "Ending", "default": "!",
+      "options": [ { "value": "!", "label": "Exclamation mark" }, { "value": ".", "label": "Full stop" } ] }
+  ]
+}
+```
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `manifest` | yes | Format version of this file. Must be `1`. |
+| `id` | yes | `^[a-z0-9][a-z0-9-]{2,39}$`. Unique; installing a package with an installed id is an update. |
+| `name` | yes | Up to 60 characters. |
+| `version` | yes | [Semantic version](https://semver.org) (`1.0.0`, `2.1.0-beta.1`). |
+| `author` | no | Up to 80 characters. Shown on the install sheet. |
+| `description` | no | Up to 400 characters. |
+| `homepage` | no | An `http://` or `https://` link. |
+| `minFrequency` | no | Oldest Frequency version the add-on runs on. Older Frequency builds refuse to install it. Pre-release tags of Frequency are ignored for this check. |
+| `api` | yes | Protocol version the add-on speaks. This build speaks `1`. |
+| `entry` | yes | Program to start, per platform, as a relative path inside the package (no `..`). Keys: `windows-x86_64`, `windows-aarch64`, `macos-x86_64`, `macos-aarch64`, `linux-x86_64`, `linux-aarch64`. A package without an entry for the user's platform is refused. |
+| `capabilities` | no | Known capabilities, see [Capabilities](#capabilities). Unknown ones are ignored and shown to the user as a warning; the add-on still installs. |
+| `settings` | no | Up to 50 fields, see below. |
+
+### Settings fields
+
+| Key | Rules |
+| --- | --- |
+| `key` | 1–40 characters of `A–Z a–z 0–9 _ - .`, unique. |
+| `type` | `string`, `bool` or `choice`. |
+| `label` | Up to 80 characters. |
+| `hint` | Optional, up to 200 characters. |
+| `default` | Must match the type. Defaults when missing: `""`, `false`, the first option. |
+| `options` | `choice` only: 1–50 `{ "value", "label" }` pairs with unique, non-empty values. |
+
+Frequency always sends the **full** settings object: every declared key, with the stored value when it still fits the schema and the default otherwise. Strings are at most 2000 characters.
+
+## Lifecycle
+
+1. **Install.** The user picks a `.zip`. Frequency reads and validates the manifest and shows a confirmation sheet: name, author, version, capabilities in plain words, homepage, and the warning *"Add-ons are programs from third parties. They run on your PC with the same rights as Frequency. Only install add-ons you trust."* On **Install**, the package is unpacked as described above. A new add-on starts enabled; an update keeps its on/off state, settings and data folder (a running copy is stopped for the update and started again).
+2. **Start.** Enabled add-ons start when Frequency starts and when the user turns them on. Frequency runs the `entry` program with the working directory set to the install folder, no console window, stdin closed, and the [environment variables](#environment-variables) below.
+3. **Ready.** The add-on binds `127.0.0.1` on a port of its choice (port `0` lets the OS pick) and prints exactly one line to **stdout**:
+
+   ```json
+   {"ready":true,"port":53124,"api":1}
+   ```
+
+   Blank lines before it are skipped. The line must arrive within **10 seconds** and `api` must equal the manifest's `api`; otherwise the add-on is stopped and marked **failed**. Anything printed to stdout afterwards is ignored. Lines on **stderr** are kept (the last 40) and the latest ones are shown in Settings when the add-on fails, so write useful diagnostics there.
+4. **Running.** Frequency sends requests as described in [Protocol v1](#protocol-v1).
+5. **Settings change.** Saved to `addons.json`, then sent to the running add-on with `POST /v1/settings`. The next start also gets them in `FREQUENCY_ADDON_SETTINGS`.
+6. **Library folder change.** Running add-ons are restarted so that `FREQUENCY_LIBRARY_DIR` is current.
+7. **Stop.** When the user turns an add-on off, removes or updates it, or quits Frequency: `POST /v1/shutdown`, then the process is killed if it is still running **2 seconds** later.
+8. **Unexpected exit.** If a running add-on exits on its own, Frequency restarts it after a second, up to **3 times within 5 minutes**. The next exit in that window marks it **failed**; turning it off and on again resets the count.
+9. **Remove.** Stops the add-on and deletes `addons/<id>/`. The data folder and stored settings are kept unless the user ticks *Also delete its settings and saved data*.
+
+Statuses shown in Settings: **Off** (disabled), **Starting…**, **Running**, **Stopped**, **Failed** (with the reason and the stderr tail).
+
+## Environment variables
+
+| Variable | Value |
+| --- | --- |
+| `FREQUENCY_ADDON_TOKEN` | Bearer token for this run: 32 random bytes, base64url without padding (43 characters). New on every start. |
+| `FREQUENCY_ADDON_ID` | The add-on's id. |
+| `FREQUENCY_ADDON_DATA` | Absolute path of `addons-data/<id>/` (created before the start). Write your files here, not into the install folder. |
+| `FREQUENCY_ADDON_SETTINGS` | The full settings object as JSON. |
+| `FREQUENCY_ADDON_API` | The protocol version Frequency expects (same as the manifest's `api`). |
+| `FREQUENCY_LIBRARY_DIR` | The user's current library folder. |
+| `FREQUENCY_VERSION` | Frequency's version, e.g. `0.4.0`. |
+| `FREQUENCY_YTDLP` | Path of the `yt-dlp` Frequency manages, when one is installed. Unset otherwise. |
+| `FREQUENCY_FFMPEG` | Path of the `ffmpeg` Frequency uses, when one was found. Unset otherwise. |
+
+The other variables of Frequency's own environment are inherited. Add-ons that need `yt-dlp` or `ffmpeg` should use these paths instead of shipping their own copy, and handle the variable being unset (Frequency installs `yt-dlp` on first use; `ffmpeg` is optional).
+
+## Protocol v1
+
+Plain HTTP/1.1 on `127.0.0.1:<port>`. Every request from Frequency carries
+
+```
+Authorization: Bearer <FREQUENCY_ADDON_TOKEN>
+```
+
+and an add-on **must** answer `401` to any request without exactly that header (compare in constant time). All routes live under `/v1/`. JSON bodies are UTF-8 with `Content-Type: application/json`. Errors are a non-2xx status with `{"error": "A sentence for the user."}`; Frequency shows that sentence as is.
+
+### Required routes
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/health` | | `{"ok": true, "version": "<add-on version>"}` |
+| `POST /v1/settings` | the full settings object | `{"ok": true}` once applied. Any non-2xx is shown as "Saved, but the add-on didn't take the new settings". |
+| `POST /v1/shutdown` | | `{"ok": true}`, then exit promptly. Frequency kills the process after 2 seconds regardless. |
+
+### Capability routes
+
+Each capability defines its own routes under `/v1/` (see below). Frequency's UI reaches them in two ways:
+
+- **JSON calls** (`addons_call`): `GET`, `POST`, `PUT`, `PATCH` or `DELETE` with an optional JSON body. The answer must be JSON (an empty body counts as `null`), at most 8 MB. Timeout 120 seconds. `/v1/settings` and `/v1/shutdown` can't be called this way.
+- **Media and other binary data** (`GET` only), through Frequency's proxy, see below. The add-on's answer should carry `Content-Type` and `Content-Length`, and media should support single `Range: bytes=…` requests with `206 Partial Content`, `Content-Range` and `Accept-Ranges: bytes`. Frequency forwards the `Range` header unchanged and passes back status, `Content-Type`, `Content-Range`, `Accept-Ranges`, `ETag` and `Last-Modified`. Redirects are not followed.
+
+## Capabilities
+
+| Capability | Status | Contract |
+| --- | --- | --- |
+| `example` | stable | `GET /v1/hello` → `{"message": "<text>"}`. Settings shows the message on the add-on's card while it runs. For testing and as a template. |
+| `link-player` | reserved | For add-ons that play media from a link without saving it. This build knows the name (so such an add-on installs without a warning, and the UI can ask `hasCapability("link-player")`) but has no UI for it yet; its routes will be specified here when that UI ships. |
+
+Unknown capability names are ignored with a warning, so an add-on can declare a capability a newer Frequency introduces and still install on an older one.
+
+In the frontend, `useAddons()` (`src/lib/addons.tsx`) exposes the installed add-ons, the running ones, `hasCapability(cap)` and `withCapability(cap)`, and `addonUrl(id, path)` builds the proxied media URL.
+
+## How Frequency reaches an add-on
+
+```
+React UI ──invoke("addons_call")──────────▶ host ──HTTP + token──▶ add-on (127.0.0.1:<port>)
+<audio src="http://addon.localhost/<id>/v1/…">  ─▶ addon:// protocol ─▶ (same proxy)
+phone  GET /addon/<id>/v1/…  (phone key)   ─▶ phone server ───────▶ (same proxy)
+```
+
+- **`addon://` protocol.** On Windows the webview URL is `http://addon.localhost/<id>/v1/<path>` (elsewhere `addon://localhost/<id>/v1/<path>`). Only `GET`/`HEAD`, only paths under `/v1/`, no `..`. One response carries at most **4 MB**: a longer answer is cut and returned as `206 Partial Content` with a matching `Content-Range` (a `200` with a known length becomes `206 bytes 0-4194303/<length>`), the same way Tauri's own asset protocol serves files, so `<audio>`/`<video>` elements simply request the next range. Answers without a `Content-Length` are buffered up to 32 MB; larger ones fail with `502`, so media must declare its length. Responses carry `Content-Security-Policy: sandbox` and `nosniff`.
+- **Phone server.** When "Listen on your phone" is on, `GET /addon/<id>/v1/<path>` on the phone server is proxied the same way (shared code), behind the phone's own key/cookie. The phone key is never forwarded to the add-on.
+- The add-on's port and token never reach the webview or the phone.
+
+## Security model
+
+- **Add-ons are trusted code.** An add-on is a native program running as the user, with the same rights as Frequency. Frequency does not sandbox it. That is why installing always goes through a confirmation sheet with an explicit warning, and why add-ons can only be installed by the user picking a file.
+- **Localhost only.** Add-ons must bind `127.0.0.1`, never `0.0.0.0`. Frequency only ever connects to `127.0.0.1`.
+- **Per-start token.** A fresh 256-bit token is generated for every start and passed only in the add-on's environment. Other local programs and web pages can find the port but can't use the API without the token. Add-ons must check it on every request.
+- **No path escapes.** Manifest entry paths, package entries and proxied paths are validated; the UI can only reach routes under `/v1/`.
+- **Job object.** On Windows every add-on process is placed in a job object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. If Frequency exits in any way, including a crash or being ended in Task Manager, Windows ends the add-ons and every process they started. (A process an add-on starts in the first instant after it was spawned, before it was added to the job, could escape; add-ons should not start helpers before printing their ready line.)
+- **Crash loops are capped** by the restart policy above.
+
+## Building and packing the example
+
+Requirements: Rust (stable) and PowerShell.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File addons/hello/pack.ps1
+```
+
+This builds `addons/hello` in release mode (it is its own Cargo project, not part of the app's build) and writes `addons/hello/dist/hello-1.0.0.zip` with `manifest.json` and `hello.exe` at the root. Install that file from Settings → Add-ons. The card then shows "Hello from an add-on!"; change the settings with the gear button and the message follows.
+
+To try the media proxy from the webview's developer tools:
+
+```js
+const r = await fetch("http://addon.localhost/hello/v1/hello.txt", { headers: { Range: "bytes=0-99" } });
+r.status; // 206
+```
+
+To run the example without Frequency, set `FREQUENCY_ADDON_TOKEN` to any string of 32+ characters, start `hello.exe`, read the port from its first line and call it with `curl -H "Authorization: Bearer <token>" http://127.0.0.1:<port>/v1/hello`.
+
+## Versioning rules
+
+- **`manifest`** (file format) and **`api`** (protocol) are integers and change only for breaking changes. A Frequency build lists the versions it supports; packages with others are refused with a message saying which side to update. When protocol 2 exists, Frequency will keep speaking 1 for at least one release.
+- Within a protocol version, Frequency may add optional manifest fields, environment variables, capabilities and routes. Add-ons must ignore what they don't know (unknown JSON fields, extra environment variables). Frequency likewise ignores unknown manifest fields and unknown capabilities.
+- An add-on that needs a feature of a newer Frequency sets **`minFrequency`**.
+- The add-on's own **`version`** is semver. Installing a package with the same `id` replaces the installed version (also a downgrade); the confirmation sheet shows which version it replaces.

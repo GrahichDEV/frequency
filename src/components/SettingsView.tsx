@@ -5,6 +5,8 @@ import { CheckIcon, CopyIcon, FolderIcon, PlusIcon, TrashIcon } from "./Icons";
 import type { Updater } from "../lib/useUpdater";
 import { api } from "../api";
 import type { PhoneStatus } from "../types";
+import { Switch } from "./Switch";
+import { AddonsSection } from "./AddonsSection";
 
 interface Props {
   /** First run shows a two-step welcome instead of the settings page. */
@@ -38,37 +40,6 @@ interface Props {
   };
   /** Version + "Check for updates". */
   updater?: Updater;
-}
-
-function Switch({
-  label,
-  hint,
-  checked,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <label className={`set-switch ${disabled ? "is-disabled" : ""}`}>
-      <span className="set-switch-text">
-        <span className="set-switch-label">{label}</span>
-        <span className="set-switch-hint">{hint}</span>
-      </span>
-      <input
-        type="checkbox"
-        role="switch"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span className="set-switch-track" aria-hidden="true" />
-    </label>
-  );
 }
 
 export function SettingsView({
@@ -385,6 +356,8 @@ export function SettingsView({
       ) : null}
 
       <PhoneSection />
+
+      <AddonsSection />
 
       {updater ? <UpdatesSection updater={updater} /> : null}
     </div>

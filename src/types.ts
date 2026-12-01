@@ -243,3 +243,51 @@ export interface PendingDownload {
   batchId?: string | null;
   batchIndex?: number;
 }
+/** One field of an add-on's settings, as declared in its manifest. */
+export interface AddonSettingSpec {
+  key: string;
+  type: "string" | "bool" | "choice";
+  label: string;
+  hint?: string;
+  default: unknown;
+  options?: { value: string; label: string }[];
+}
+
+export type AddonStatus = "starting" | "running" | "stopped" | "failed";
+
+/** An installed add-on (docs/addons.md). */
+export interface AddonInfo {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  homepage: string | null;
+  /** Capabilities this Frequency understands; unknown ones are in `warnings`. */
+  capabilities: string[];
+  warnings: string[];
+  settingsSchema: AddonSettingSpec[];
+  settings: Record<string, unknown>;
+  enabled: boolean;
+  status: AddonStatus;
+  error: string | null;
+  /** Last lines the add-on wrote to stderr. */
+  log: string[];
+}
+
+/** A package checked before installing (confirmation sheet). */
+export interface AddonPreview {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  homepage: string | null;
+  minFrequency: string | null;
+  api: number;
+  capabilities: string[];
+  settings: AddonSettingSpec[];
+  warnings: string[];
+  /** Version already installed when this is an update. */
+  installedVersion: string | null;
+}

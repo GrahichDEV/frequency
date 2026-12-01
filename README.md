@@ -27,7 +27,7 @@ Built with [Tauri 2](https://tauri.app), React and Rust · Windows 10/11 · MIT 
 - **Right-click everything.** Play next, add to playlist, save again as MP3/MP4, show in folder, copy link and more.
 - **Discord status (optional).** "Listening to Frequency" with title, artwork and time on your Discord profile.
 - **Portable library.** Everything lives in one folder with a small `library.json` next to the files. Copy the folder to another PC and your library comes back as it was. Other folders (NAS, other drives) can be added as sources.
-- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check (plus your own phone, if you turn that on).
+- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check (plus your own phone, if you turn that on, and whatever add-ons you install do).
 
 | Video plays in the window | Mini player on the desktop |
 | --- | --- |
@@ -48,6 +48,14 @@ Settings → **Listen on your phone** → turn on "Stream your library to device
 - The link contains a **private key**. Anyone with it on your network can play your library, so don't share it. **New link** makes a fresh one and locks out every phone that used the old one.
 - It works only inside your network, over plain HTTP on port 47800 (or a free one if that's taken). Listening from outside your home, through [Tailscale](https://tailscale.com), is planned.
 - Lock-screen and notification controls work through the browser's Media Session API. iOS may pause videos when the screen locks; audio keeps playing.
+
+## Add-ons
+
+Add-ons are separate programs that add features to Frequency. Install one from Settings → **Add-ons** → "Install add-on…" by picking its `.zip`; a confirmation shows who made it and what it can do before anything is installed. Each add-on can be turned off, configured or removed on its card.
+
+Add-ons run on your PC with the same rights as Frequency, so only install ones you trust. They talk to Frequency only over `127.0.0.1` with a secret that changes on every start, and they end when Frequency ends.
+
+For authors: the package format, manifest, lifecycle, protocol and security model are in [docs/addons.md](docs/addons.md). [`addons/hello/`](addons/hello) is a complete example add-on with a script that builds and packs it.
 
 ## Use it responsibly
 
@@ -125,6 +133,7 @@ React UI (src/)                         Rust core (src-tauri/src/)
                                         mini.rs       when the mini player shows, where it sits
                                         discord.rs    Discord Rich Presence over local IPC
                                         phone/        "Listen on your phone": LAN web server (axum)
+                                        addons/       add-on packages, processes and the addon:// proxy
                                           │
 Phone browser (page in src-tauri/phone/)  │  HTTP on your Wi-Fi: /api/library,
   library, playlists, player ◀────────────┘  /media/<id> and /art/<id> with range requests
@@ -145,6 +154,8 @@ src/                  React + TypeScript UI
 src-tauri/            Rust: commands, download jobs, tooling, tray, mini player, Discord, phone server
   phone/              the phone player page (HTML/CSS/JS + icons), embedded at build time
   signing/            code signing hook for release builds (skipped when not set up)
+addons/hello/         example add-on (its own Cargo project) + pack.ps1
+docs/addons.md        add-on reference
 scripts/              make_icon.py (icon source), build-signed.mjs + release.mjs (releases)
 ```
 

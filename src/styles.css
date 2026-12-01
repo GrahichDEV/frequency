@@ -4136,3 +4136,389 @@ body {
   background: rgba(241, 94, 108, 0.18);
   color: #fff;
 }
+
+/* ----------------------------------------------------------- settings: add-ons */
+
+.addon-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.addon {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.addon-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.addon-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(255, 106, 61, 0.14);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.addon-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.addon-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.addon-version {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.addon-author {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.addon-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--surface-4);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.addon-pill.is-on {
+  background: rgba(255, 106, 61, 0.16);
+  color: var(--accent-hover);
+}
+
+.addon-pill.is-error {
+  background: rgba(241, 94, 108, 0.16);
+  color: var(--err);
+}
+
+.addon-head .icon-btn.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.addon-toggle {
+  position: relative;
+  display: flex;
+  flex: none;
+  cursor: pointer;
+}
+
+.addon-toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.addon-toggle input:checked + .set-switch-track {
+  background: var(--accent);
+}
+
+.addon-toggle input:checked + .set-switch-track::after {
+  background: #fff;
+  transform: translateX(16px);
+}
+
+.addon-toggle input:disabled + .set-switch-track {
+  opacity: 0.5;
+}
+
+.addon-toggle input:focus-visible + .set-switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.addon-desc,
+.addon-sheet-desc,
+.addon-sheet-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.addon-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.addon-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(255, 106, 61, 0.1);
+  color: var(--accent-hover);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.addon-example {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-3);
+}
+
+.addon-example-text {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.addon-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.addon-failure-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.addon-failure-text svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.addon-log {
+  max-height: 140px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+.addon-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.addon-settings .set-switch {
+  background: var(--surface-3);
+}
+
+.addon-field {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-3);
+}
+
+.addon-input {
+  width: min(260px, 45%);
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  outline: none;
+  background: var(--surface-4);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  user-select: text;
+}
+
+.addon-input:focus {
+  background: #333;
+}
+
+.addon-settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.addon-settings-foot .btn-quiet,
+.addon-remove .btn-quiet,
+.addon-sheet .pls-foot .btn-quiet {
+  border: 0;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.addon-settings-foot .btn-quiet:hover:not(:disabled),
+.addon-remove .btn-quiet:hover:not(:disabled),
+.addon-sheet .pls-foot .btn-quiet:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.addon-link {
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.addon-link:hover {
+  color: #fff;
+}
+
+.addon-remove {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(241, 94, 108, 0.08);
+}
+
+.addon-remove-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.addon-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.addon-check input {
+  accent-color: var(--accent);
+}
+
+.btn-danger {
+  background: var(--err);
+  color: #fff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #f47b87;
+}
+
+/* install confirmation */
+.addon-sheet {
+  width: min(520px, 100%);
+}
+
+.addon-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 2px 22px 4px;
+  overflow-y: auto;
+}
+
+.addon-sheet-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.addon-caps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.addon-caps li::marker {
+  color: var(--accent);
+}
+
+.addon-homepage {
+  margin: 0;
+  color: var(--accent-hover);
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.addon-trust {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 106, 61, 0.1);
+  color: var(--accent-hover);
+}
+
+.addon-trust svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.addon-trust p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.addon-install {
+  color: #fff;
+}

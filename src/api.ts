@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AddonInfo,
+  AddonPreview,
   Artist,
   ChannelArt,
   EnvInfo,
@@ -50,6 +52,18 @@ export const api = {
   phoneStatus: () => invoke<PhoneStatus>("phone_status"),
   phoneSetEnabled: (enabled: boolean) => invoke<PhoneStatus>("phone_set_enabled", { enabled }),
   phoneNewKey: () => invoke<PhoneStatus>("phone_new_key"),
+  addonsList: () => invoke<AddonInfo[]>("addons_list"),
+  addonsInspect: (zipPath: string) => invoke<AddonPreview>("addons_inspect", { zipPath }),
+  addonsInstall: (zipPath: string, expectedId?: string) =>
+    invoke<Omit<AddonPreview, "installedVersion">>("addons_install", { zipPath, expectedId }),
+  addonsSetEnabled: (id: string, enabled: boolean) =>
+    invoke<AddonInfo>("addons_set_enabled", { id, enabled }),
+  addonsRemove: (id: string, keepData: boolean) => invoke<void>("addons_remove", { id, keepData }),
+  addonsSetSettings: (id: string, settings: Record<string, unknown>) =>
+    invoke<AddonInfo>("addons_set_settings", { id, settings }),
+  /** JSON call to a running add-on; `path` starts with /v1/. */
+  addonsCall: <T = unknown>(id: string, method: string, path: string, body?: unknown) =>
+    invoke<T>("addons_call", { id, method, path, body: body ?? null }),
   saveLibrary: (items: LibraryItem[], playlists: Playlist[]) =>
     invoke<void>("save_library", { items, playlists }),
 };
