@@ -154,7 +154,7 @@ export function PlayerBar({
           <span className="pb-title">{state.track?.title ?? "Nothing playing"}</span>
           <span className="pb-sub">
             {state.track
-              ? [state.track.channel, formatLabel(state.track.path, state.track.mode)]
+              ? [state.track.channel, state.track.stream ? "Streaming" : formatLabel(state.track.path, state.track.mode)]
                   .filter(Boolean)
                   .join(" · ")
               : "Pick something from your library"}

@@ -570,8 +570,27 @@ fn guess_url(path: &str) -> Option<String> {
     }
 }
 
+/// A playlist entry that is an item a `link-player` add-on streams
+/// (`addon:<add-on id>:<item id>`), not a file. Such entries are kept as they are,
+/// whether or not the add-on is installed or running.
+pub(crate) fn is_addon_ref(path: &str) -> bool {
+    path.starts_with("addon:")
+}
+
+/// Absolute path of a stored entry; `addon:` refs stay as they are.
+fn to_absolute(base: &Path, path: &str) -> String {
+    if is_addon_ref(path) {
+        path.to_string()
+    } else {
+        base.join(path).to_string_lossy().to_string()
+    }
+}
+
 /// Paths are stored relative to the media folder so the folder is portable.
 pub(crate) fn to_stored(base: &Path, path: &str) -> String {
+    if is_addon_ref(path) {
+        return path.to_string();
+    }
     let target = Path::new(path);
     match target.strip_prefix(base) {
         Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
@@ -631,11 +650,7 @@ pub(crate) fn read_library(app: &AppHandle) -> (LibraryDoc, bool) {
         item.path = base.join(&item.path).to_string_lossy().to_string();
     }
     for playlist in &mut doc.playlists {
-        playlist.paths = playlist
-            .paths
-            .iter()
-            .map(|path| base.join(path).to_string_lossy().to_string())
-            .collect();
+        playlist.paths = playlist.paths.iter().map(|path| to_absolute(&base, path)).collect();
     }
 
     for item in &mut doc.items {
@@ -656,7 +671,7 @@ pub(crate) fn read_library(app: &AppHandle) -> (LibraryDoc, bool) {
         doc.items.iter().map(|item| item.path.clone()).collect();
     doc.playlists.retain(|playlist| !playlist.name.trim().is_empty());
     for playlist in &mut doc.playlists {
-        playlist.paths.retain(|path| existing.contains(path));
+        playlist.paths.retain(|path| existing.contains(path) || is_addon_ref(path));
     }
     doc.items.sort_by(|a, b| b.added_at.cmp(&a.added_at));
 
@@ -1463,5 +1478,20 @@ mod clean_title_tests {
         assert_eq!(clean_title("Live [2024]"), "Live [2024]");
         assert_eq!(clean_title("[p00EF6_b5pI]"), "[p00EF6_b5pI]");
         assert_eq!(clean_title("Already clean"), "Already clean");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addon_refs_stay_as_they_are() {
+        let base = Path::new("C:/Music");
+        assert!(is_addon_ref("addon:streaming:0123456789abcdef"));
+        assert!(!is_addon_ref("C:/Music/addon.mp3"));
+        assert_eq!(to_stored(base, "addon:streaming:0123456789abcdef"), "addon:streaming:0123456789abcdef");
+        assert_eq!(to_absolute(base, "addon:streaming:0123456789abcdef"), "addon:streaming:0123456789abcdef");
+        assert_eq!(to_stored(base, "C:/Music/a.mp3"), "a.mp3");
     }
 }

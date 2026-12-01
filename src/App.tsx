@@ -22,6 +22,7 @@ import { cleanTitle, formatBytes } from "./lib/format";
 import { useTauriEvent } from "./lib/useTauriEvent";
 import { classifyLink } from "./lib/links";
 import { usePlayback } from "./lib/usePlayback";
+import { isLinkRef, parseLinkRef, useLinkPlayer, type PasteAction } from "./lib/linkPlayer";
 import { useMiniPlayer } from "./lib/useMiniPlayer";
 import { MINI_ENABLED_KEY, MINI_VIDEO_KEY } from "./mini/protocol";
 import { DISCORD_CONFIGURED, useDiscordPresence } from "./lib/useDiscordPresence";
@@ -29,6 +30,7 @@ import { useUpdater } from "./lib/useUpdater";
 import { UpdateBanner } from "./components/UpdateBanner";
 
 const DISCORD_KEY = "frequency.discord";
+const LINK_MODE_KEY = "frequency.linkMode";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { LibraryGrid, LibraryTable } from "./components/Library";
@@ -41,6 +43,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { PlaylistSaveSheet, type PlaylistSaveRequest } from "./components/PlaylistSaveSheet";
 import {
   CloseIcon,
+  CloudIcon,
   CopyIcon,
   DownloadIcon,
   FolderIcon as RevealIcon,
@@ -279,8 +282,22 @@ export default function App() {
     unload,
     next,
     enqueue,
+    peekNext,
     actions,
   } = playback;
+
+  // An add-on with the `link-player` capability: stream links without saving them.
+  const linkPlayer = useLinkPlayer();
+  const linkPlayerRef = useRef(linkPlayer);
+  linkPlayerRef.current = linkPlayer;
+  const streamingOn = linkPlayer.addonId !== null;
+  // Stream | Save for pasted links (title bar), remembered like MP4 | MP3.
+  const [linkMode, setLinkMode] = useState<PasteAction>(() =>
+    window.localStorage.getItem(LINK_MODE_KEY) === "save" ? "save" : "stream",
+  );
+  useEffect(() => {
+    window.localStorage.setItem(LINK_MODE_KEY, linkMode);
+  }, [linkMode]);
 
   const pendingRef = useRef<PendingDownload[]>([]);
   pendingRef.current = pending;
@@ -648,6 +665,31 @@ export default function App() {
         setPlaylists(nextLists);
       }
 
+      // "Keep offline": the file takes the streamed item's place in every playlist,
+      // and the item leaves the add-on's list.
+      if (entry.streamRef) {
+        const ref = entry.streamRef;
+        const nextLists = playlistsRef.current.map((playlist) =>
+          playlist.paths.includes(ref)
+            ? {
+                ...playlist,
+                paths: playlist.paths
+                  .map((path) => (path === ref ? item.path : path))
+                  .filter((path, index, all) => all.indexOf(path) === index),
+              }
+            : playlist,
+        );
+        playlistsRef.current = nextLists;
+        setPlaylists(nextLists);
+        const stream = parseLinkRef(ref);
+        if (stream) {
+          void api
+            .addonsCall(stream.addonId, "DELETE", `/v1/link/items/${encodeURIComponent(stream.itemId)}`)
+            .then(() => linkPlayerRef.current.refresh())
+            .catch(() => undefined);
+        }
+      }
+
       setLibrary((current) => {
         const next = [
           item,
@@ -673,7 +715,7 @@ export default function App() {
       }
       setPending((current) => current.filter((row) => row.id !== entry.id));
       if (entry.batchId) batchStep(entry.batchId, "done");
-      else notify(`“${item.title}” is in your library`);
+      else notify(entry.streamRef ? `“${item.title}” is kept offline now` : `“${item.title}” is in your library`);
       if (entry.channel) {
         upsertArtist(entry.channel, { channelUrl: entry.channelUrl ?? null });
       }
@@ -739,7 +781,14 @@ export default function App() {
   // A pasted link becomes a "queued" card at once; the scheduler below starts at most
   // MAX_ACTIVE_DOWNLOADS of them (MAX_ACTIVE_PER_BATCH per playlist batch) at a time.
   const queueDownload = useCallback(
-    (raw: string, formatOverride?: Mode, qualityOverride?: string, replacePath?: string, headers?: StreamHeaders) => {
+    (
+      raw: string,
+      formatOverride?: Mode,
+      qualityOverride?: string,
+      replacePath?: string,
+      headers?: StreamHeaders,
+      extra?: Partial<PendingDownload>,
+    ) => {
       const url = raw.trim();
       if (!url) return;
       const targetMode = formatOverride ?? addMode;
@@ -766,6 +815,7 @@ export default function App() {
         createdAt: Date.now(),
         replaces: replacePath ?? null,
         headers,
+        ...extra,
       };
 
       setPending((current) => [entry, ...current]);
@@ -1033,52 +1083,94 @@ export default function App() {
   }, [settleBatchFailure]);
 
   // ---- derived lists -------------------------------------------------------
-  const tracks = useMemo(
-    () => [...pending.map(trackFromPending), ...library.map(trackFromItem)],
-    [pending, library],
-  );
+  // Items a link-player add-on streams sit in the library next to the files, newest
+  // first like everything else (without any, the order stays exactly as before).
+  const tracks = useMemo(() => {
+    const saved = library.map(trackFromItem);
+    const finished =
+      linkPlayer.tracks.length === 0
+        ? saved
+        : [...saved, ...linkPlayer.tracks].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0));
+    return [...pending.map(trackFromPending), ...finished];
+  }, [pending, library, linkPlayer.tracks]);
+
+  // The "Streaming" chip goes away with the add-on.
+  useEffect(() => {
+    if (!streamingOn && filter === "streaming") setFilter("all");
+  }, [streamingOn, filter]);
 
   const urlLike = URL_LIKE.test(query.trim());
 
   const activePlaylist =
     view.kind === "playlist" ? (playlists.find((entry) => entry.id === view.id) ?? null) : null;
 
-  const playlistArt = useCallback(
-    (playlist: Playlist): LibraryItem[] => {
+  /**
+   * The tracks of a playlist in order: library files, and `addon:` refs to items an
+   * add-on streams (shown as unavailable while that add-on is off). Refs to files
+   * that are gone are skipped, as before.
+   */
+  const { refTrack } = linkPlayer;
+  const resolvePlaylist = useCallback(
+    (playlist: Playlist): Track[] => {
       const byPath = new Map(library.map((item) => [item.path, item]));
-      return playlist.paths
-        .map((path) => byPath.get(path))
-        .filter((item): item is LibraryItem => Boolean(item))
-        .slice(0, 4);
+      const out: Track[] = [];
+      for (const path of playlist.paths) {
+        if (isLinkRef(path)) {
+          const track = refTrack(path);
+          if (track) out.push(track);
+          continue;
+        }
+        const item = byPath.get(path);
+        if (item) out.push(trackFromItem(item));
+      }
+      return out;
     },
-    [library],
+    [library, refTrack],
   );
 
+  const playlistArt = useCallback(
+    (playlist: Playlist): LibraryItem[] =>
+      resolvePlaylist(playlist)
+        .filter((track) => track.thumbnail)
+        .slice(0, 4)
+        .map((track) => ({
+          id: track.key,
+          path: track.path ?? track.key,
+          title: track.title,
+          channel: track.channel,
+          mode: track.mode,
+          size: track.size,
+          thumbnail: track.thumbnail,
+          duration: track.duration,
+          addedAt: track.addedAt ?? 0,
+        })),
+    [resolvePlaylist],
+  );
 
-  const playlistTracks = useMemo(() => {
-    if (!activePlaylist) return [] as Track[];
-    const byPath = new Map(library.map((item) => [item.path, item]));
-    return activePlaylist.paths
-      .map((path) => byPath.get(path))
-      .filter((item): item is LibraryItem => Boolean(item))
-      .map(trackFromItem);
-  }, [activePlaylist, library]);
+  const playlistTracks = useMemo(
+    () => (activePlaylist ? resolvePlaylist(activePlaylist) : ([] as Track[])),
+    [activePlaylist, resolvePlaylist],
+  );
 
-  const visible = useMemo(() => {
-    const needle = urlLike ? "" : query.trim().toLowerCase();
-    return tracks.filter((track) => {
-        // A search looks across the whole library, ignoring the artist chip.
+  const matchesView = useCallback(
+    (track: Track) => {
+      const needle = urlLike ? "" : query.trim().toLowerCase();
+      // A search looks across the whole library, ignoring the artist chip.
       if (artistFilter && !needle && (track.channel ?? "").trim() !== artistFilter) return false;
       if (filter === "video" && track.mode !== "mp4") return false;
       if (filter === "audio" && track.mode !== "mp3") return false;
+      if (filter === "streaming" && !track.stream) return false;
       if (!needle) return true;
       return (
         track.title.toLowerCase().includes(needle) ||
         (track.channel ?? "").toLowerCase().includes(needle) ||
         (track.tags ?? []).some((tag) => tag.includes(needle))
       );
-    });
-  }, [tracks, filter, query, urlLike, artistFilter]);
+    },
+    [filter, query, urlLike, artistFilter],
+  );
+
+  const visible = useMemo(() => tracks.filter(matchesView), [tracks, matchesView]);
 
   const artistGroups = useMemo(() => {
     const groups = new Map<string, Track[]>();
@@ -1233,6 +1325,10 @@ export default function App() {
     [tracks],
   );
 
+  /** Files only (the footer counts what is on this PC). */
+  const savedCount = useMemo(() => readyTracks.filter((track) => !track.stream).length, [readyTracks]);
+  const streamCount = useMemo(() => readyTracks.filter((track) => track.stream).length, [readyTracks]);
+
   const totalSize = useMemo(
     () => readyTracks.reduce((sum, track) => sum + (track.size ?? 0), 0),
     [readyTracks],
@@ -1290,6 +1386,10 @@ export default function App() {
   const play = useCallback(
     (track: Track, context?: Track[]) => {
       if (track.status !== "ready") return;
+      if (track.stream && !track.stream.available) {
+        notify(track.stream.note ?? "This item can't be played right now.");
+        return;
+      }
       if (track.missing) {
         if (track.url) void queueDownload(track.url, track.mode);
         return;
@@ -1302,11 +1402,15 @@ export default function App() {
       const shown = visibleRef.current;
       const list =
         context ??
-        (shown.some((entry) => entry.path === track.path) ? shown : readyTracksRef.current);
+        (shown.some((entry) => entry.path === track.path)
+          ? shown
+          : track.stream
+            ? linkPlayerRef.current.tracks
+            : readyTracksRef.current);
       loadTrack(track, { context: list });
       setView({ kind: "player" });
     },
-    [player.track?.path, loadTrack, queueDownload],
+    [player.track?.path, loadTrack, queueDownload, notify],
   );
 
   const createPlaylist = useCallback(
@@ -1360,8 +1464,41 @@ export default function App() {
     [persist],
   );
 
+  /** Takes an item out of the add-on's list and out of every playlist. */
+  const removeStream = useCallback(
+    async (track: Track) => {
+      const ref = track.path;
+      try {
+        await linkPlayerRef.current.remove(track);
+      } catch (cause) {
+        notify(String(cause));
+        return;
+      }
+      if (ref) {
+        const nextPlaylists = playlistsRef.current.map((playlist) =>
+          playlist.paths.includes(ref)
+            ? { ...playlist, paths: playlist.paths.filter((entry) => entry !== ref) }
+            : playlist,
+        );
+        playlistsRef.current = nextPlaylists;
+        setPlaylists(nextPlaylists);
+        persist(libraryRef.current, nextPlaylists);
+      }
+      if (ref && player.track?.path === ref) {
+        unload();
+        setView({ kind: "library" });
+      }
+      notify(`Removed “${track.title}” from streaming`);
+    },
+    [notify, persist, player.track?.path, unload],
+  );
+
   const removeTrack = useCallback(
     (track: Track) => {
+      if (track.stream) {
+        void removeStream(track);
+        return;
+      }
       const path = track.path;
       const nextLibrary = path
         ? libraryRef.current.filter((item) => item.path !== path)
@@ -1383,7 +1520,7 @@ export default function App() {
         setView({ kind: "library" });
       }
     },
-    [persist, player.track?.path, unload],
+    [persist, player.track?.path, unload, removeStream],
   );
 
   const removeFromPlaylist = useCallback(
@@ -1429,11 +1566,117 @@ export default function App() {
   const playPlaylistTrack = useCallback(
     (queue: Track[], track: Track, label: string) => {
       if (track.status !== "ready" || !track.path) return;
+      if (track.stream && !track.stream.available) {
+        notify(track.stream.note ?? "This item can't be played right now.");
+        return;
+      }
       loadTrack(track, { queue, label });
       setView({ kind: "player" });
     },
-    [loadTrack],
+    [loadTrack, notify],
   );
+
+  // ---- streaming (link-player add-on) ---------------------------------------
+  /** Adds a pasted link to the add-on's list and plays it right away. */
+  const streamLink = useCallback(
+    async (url: string) => {
+      notify("Opening the link…");
+      try {
+        const track = await linkPlayerRef.current.add(url);
+        if (!track.stream?.available) {
+          notify(track.stream?.note ?? "This link can't be played.");
+          return;
+        }
+        const others = linkPlayerRef.current.tracks.filter((entry) => entry.key !== track.key);
+        loadTrack(track, { context: [track, ...others] });
+        setView({ kind: "player" });
+      } catch (cause) {
+        notify(String(cause));
+      }
+    },
+    [loadTrack, notify],
+  );
+
+  /** "Keep offline": downloads a streamed item as MP3; finishDownload swaps the refs. */
+  const keepOffline = useCallback(
+    (track: Track) => {
+      if (!track.url || !track.path) return;
+      if (pendingRef.current.some((row) => row.streamRef === track.path)) {
+        notify("Already saving that one");
+        return;
+      }
+      queueDownload(track.url, "mp3", addMode === "mp3" ? addQuality : "320", undefined, undefined, {
+        streamRef: track.path,
+        title: track.title,
+        channel: track.channel,
+        thumbnail: track.thumbnail,
+        duration: track.duration,
+        prefetched: true,
+      });
+      notify(`Saving “${track.title}” as MP3`);
+    },
+    [addMode, addQuality, notify, queueDownload],
+  );
+
+  // Media errors on a streamed item: ask the add-on for a fresh address and try once
+  // more from the same spot; after that, skip to the next item.
+  const retriedRef = useRef<string | null>(null);
+  const playerRef = useRef(player);
+  playerRef.current = player;
+  const mediaHandlers = {
+    ...handlers,
+    onPlaying: () => {
+      handlers.onPlaying();
+      retriedRef.current = null;
+    },
+    onError: () => {
+      const current = playerRef.current;
+      const track = current.track;
+      if (!track?.stream || !track.src) {
+        handlers.onError();
+        return;
+      }
+      const media = mediaRef.current;
+      if (media && retriedRef.current !== track.key) {
+        retriedRef.current = track.key;
+        const at = media.currentTime || 0;
+        void linkPlayerRef.current
+          .prefetch(track, true)
+          .catch(() => undefined)
+          .finally(() => {
+            if (playerRef.current.track?.key !== track.key || !track.src) return;
+            const resume = () => {
+              media.removeEventListener("loadedmetadata", resume);
+              if (at > 0) media.currentTime = at;
+              void media.play().catch(() => undefined);
+            };
+            media.addEventListener("loadedmetadata", resume);
+            media.src = track.src;
+            media.load();
+          });
+        return;
+      }
+      void linkPlayerRef.current.refresh();
+      if (peekNext(current)) {
+        notify(`Couldn't play “${track.title}”, skipped it`);
+        next();
+      } else {
+        notify(`Couldn't play “${track.title}”`);
+      }
+    },
+  };
+
+  // Warm up the next item while the current one has about 15 seconds left.
+  const prefetchedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!player.track || !player.duration || player.duration - player.current > 15) return;
+    const upcoming = peekNext(player);
+    if (!upcoming?.stream) return;
+    const mark = `${player.track.key}>${upcoming.key}`;
+    if (prefetchedRef.current === mark) return;
+    prefetchedRef.current = mark;
+    void linkPlayerRef.current.prefetch(upcoming).catch(() => undefined);
+  }, [player, peekNext]);
 
 
   const reveal = useCallback(
@@ -1608,6 +1851,68 @@ export default function App() {
     [ready, findInLibrary, libraryMatches, persist, endBatch, touchBatches],
   );
 
+  /**
+   * "Stream all" in the playlist panel: the chosen entries go into the add-on's list
+   * (with the details the listing already has, so nothing waits for yt-dlp) and, when
+   * asked, into a Frequency playlist in their original order.
+   */
+  const streamPlaylist = useCallback(
+    async (request: PlaylistSaveRequest) => {
+      setSheet(null);
+      const entries = request.entries.filter((entry) => entry.available && entry.url);
+      if (entries.length === 0) return;
+      notify(`Adding ${entries.length} ${entries.length === 1 ? "item" : "items"} to streaming…`);
+      const refs: (string | null)[] = entries.map(() => null);
+      let failed = 0;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < entries.length) {
+          const index = cursor++;
+          const entry = entries[index];
+          try {
+            const track = await linkPlayerRef.current.add(entry.url as string, {
+              title: entry.title,
+              channel: entry.channel ?? request.info.uploader,
+              thumbnail: entry.thumbnail,
+              duration: entry.duration,
+            });
+            refs[index] = track.path;
+          } catch {
+            failed += 1;
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      const added = refs.filter((ref): ref is string => Boolean(ref));
+
+      let name: string | null = null;
+      if (request.playlist && added.length > 0) {
+        name = request.playlist.name;
+        const existingId = request.playlist.existingId;
+        let lists = playlistsRef.current;
+        const target = existingId ? lists.find((playlist) => playlist.id === existingId) : undefined;
+        if (target) {
+          name = target.name;
+          lists = lists.map((playlist) =>
+            playlist.id === target.id
+              ? { ...playlist, paths: [...playlist.paths, ...added.filter((ref) => !playlist.paths.includes(ref))] }
+              : playlist,
+          );
+        } else {
+          lists = [...lists, { id: `pl-${Date.now().toString(36)}`, name, createdAt: Date.now(), paths: added }];
+        }
+        playlistsRef.current = lists;
+        setPlaylists(lists);
+        persist(libraryRef.current, lists);
+      }
+      const parts = [`${added.length} added to streaming`];
+      if (name) parts.push(`playlist “${name}”`);
+      if (failed) parts.push(`${failed} failed`);
+      notify(parts.join(" · "));
+    },
+    [notify, persist],
+  );
+
   const cancelBatch = useCallback(
     (batchId: string) => {
       const batch = batchesRef.current.get(batchId);
@@ -1708,16 +2013,7 @@ export default function App() {
     [notify],
   );
 
-  const tracksOfPlaylist = useCallback(
-    (playlist: Playlist) => {
-      const byPath = new Map(library.map((item) => [item.path, item]));
-      return playlist.paths
-        .map((path) => byPath.get(path))
-        .filter((item): item is LibraryItem => Boolean(item))
-        .map(trackFromItem);
-    },
-    [library],
-  );
+  const tracksOfPlaylist = resolvePlaylist;
 
   /**
    * Everything the app can do with one track, as menu items, wired to the same
@@ -1728,6 +2024,130 @@ export default function App() {
     (track: Track, options: { playFrom?: (track: Track) => void; playlistId?: string } = {}) => {
       const items: MenuItem[] = [];
       const sep = (id: string) => items.push({ kind: "separator", id });
+      const tidy = () =>
+        // No leading, trailing or doubled separators.
+        items.filter(
+          (item, index, all) =>
+            item.kind !== "separator" ||
+            (index > 0 && index < all.length - 1 && all[index + 1].kind !== "separator"),
+        );
+
+      if (track.stream && track.path) {
+        // An item an add-on streams: no file, so no folder, tags or formats.
+        const ref = track.path;
+        const playable = track.stream.available;
+        const url = track.url ?? null;
+        if (playable) {
+          items.push({
+            id: "play",
+            label: player.track?.path === ref ? "Show player" : "Play",
+            icon: <PlayFilled />,
+            onSelect: () => (options.playFrom ?? play)(track),
+          });
+          if (player.track && player.track.path !== ref) {
+            items.push(
+              {
+                id: "play-next",
+                label: "Play next",
+                icon: <NextFilled />,
+                onSelect: () => {
+                  enqueue(track, "next");
+                  notify("Plays next");
+                },
+              },
+              {
+                id: "queue",
+                label: "Add to queue",
+                icon: <QueueIcon />,
+                onSelect: () => {
+                  enqueue(track, "end");
+                  notify("Added to the queue");
+                },
+              },
+            );
+          }
+        }
+        sep("s-playlists");
+        items.push({
+          kind: "submenu",
+          id: "playlists",
+          label: "Add to playlist",
+          icon: <PlusIcon />,
+          items: [
+            ...playlists.map<MenuItem>((playlist) => ({
+              id: `pl-${playlist.id}`,
+              label: playlist.name,
+              checked: playlist.paths.includes(ref),
+              disabled: playlist.paths.includes(ref),
+              onSelect: () => {
+                addToPlaylist(playlist.id, ref);
+                notify(`Added to ${playlist.name}`);
+              },
+            })),
+            ...(playlists.length ? [{ kind: "separator", id: "pl-sep" } as MenuItem] : []),
+            {
+              kind: "input",
+              id: "pl-new",
+              placeholder: "New playlist…",
+              icon: <PlusIcon />,
+              onSubmit: (name) => {
+                createPlaylistWithTrack(track, name);
+                notify(`Added to ${name}`);
+              },
+            },
+          ],
+        });
+        if (options.playlistId) {
+          const playlistId = options.playlistId;
+          items.push({
+            id: "pl-remove",
+            label: "Remove from this playlist",
+            icon: <CloseIcon />,
+            onSelect: () => removeFromPlaylist(playlistId, ref),
+          });
+        }
+        if (url && playable && streamingOn) {
+          const saving = pending.some((row) => row.streamRef === ref);
+          items.push({
+            id: "keep-offline",
+            label: saving ? "Saving offline…" : "Keep offline",
+            hint: env?.ffmpeg ? "MP3" : "needs ffmpeg",
+            icon: <DownloadIcon />,
+            disabled: saving || !env?.ffmpeg,
+            onSelect: () => keepOffline(track),
+          });
+        }
+        sep("s-places");
+        if (url) {
+          items.push(
+            {
+              id: "open-link",
+              label: "Open source link",
+              icon: <LinkIcon />,
+              onSelect: () => void openUrl(url).catch(() => notify("Could not open the link.")),
+            },
+            {
+              id: "copy-link",
+              label: "Copy link",
+              icon: <CopyIcon />,
+              onSelect: () => void copyLink(url),
+            },
+          );
+        }
+        if (streamingOn && track.stream.addonId === linkPlayer.addonId) {
+          sep("s-delete");
+          items.push({
+            id: "remove-stream",
+            label: "Remove from streaming",
+            icon: <CloudIcon />,
+            danger: true,
+            confirm: "Click again to remove it",
+            onSelect: () => void removeStream(track),
+          });
+        }
+        return tidy();
+      }
+
       const live = track.status === "pending" || track.status === "processing";
       const ready = track.status === "ready" && Boolean(track.path);
       const url = track.url ?? null;
@@ -1920,15 +2340,15 @@ export default function App() {
         });
       }
 
-      // No leading, trailing or doubled separators.
-      return items.filter(
-        (item, index, all) =>
-          item.kind !== "separator" ||
-          (index > 0 && index < all.length - 1 && all[index + 1].kind !== "separator"),
-      );
+      return tidy();
     },
     [
       addToPlaylist,
+      keepOffline,
+      linkPlayer.addonId,
+      pending,
+      removeStream,
+      streamingOn,
       allTags,
       cancelDownload,
       copyLink,
@@ -1974,7 +2394,9 @@ export default function App() {
 
   const openPlaylistMenu = useCallback(
     (event: React.MouseEvent, playlist: Playlist) => {
-      const list = tracksOfPlaylist(playlist).filter((track) => !track.missing);
+      const list = tracksOfPlaylist(playlist).filter(
+        (track) => !track.missing && track.stream?.available !== false,
+      );
       const items: MenuItem[] = [
         {
           id: "play",
@@ -2107,7 +2529,7 @@ export default function App() {
 
             {(!query || urlLike) && readyTracks.length > 0 ? (
               <section className="section">
-                <h2 className="section-title">Recently downloaded</h2>
+                <h2 className="section-title">{streamingOn ? "Recently added" : "Recently downloaded"}</h2>
                 <LibraryGrid
                   tracks={readyTracks.slice(0, 6)}
                   activeKey={activeKey}
@@ -2122,8 +2544,15 @@ export default function App() {
             <section className="section">
               <div className="section-head">
                 <h2 className="section-title">
-                  {query.trim() && !urlLike ? `Results for “${query.trim()}”` : "All downloads"}
+                  {query.trim() && !urlLike
+                    ? `Results for “${query.trim()}”`
+                    : filter === "streaming"
+                      ? "Streaming"
+                      : streamingOn
+                        ? "Your library"
+                        : "All downloads"}
                 </h2>
+
                 {artistFilter ? (
                   <button
                     type="button"
@@ -2297,9 +2726,9 @@ export default function App() {
               )}
             </section>
 
-            {readyTracks.length > 0 ? (
+            {savedCount > 0 ? (
               <p className="library-foot">
-                {readyTracks.length} {readyTracks.length === 1 ? "file" : "files"} ·{" "}
+                {savedCount} {savedCount === 1 ? "file" : "files"} ·{" "}
                 {formatBytes(totalSize)} in {env?.downloadDir ?? "your download folder"}
               </p>
             ) : null}
@@ -2326,9 +2755,11 @@ export default function App() {
         }}
         onDownloadUrl={(url) => {
           if (classifyLink(url).kind === "playlist") openPlaylistSheet(url);
+          else if (streamingOn && linkMode === "stream") void streamLink(url);
           else queueDownload(url);
           setQuery("");
         }}
+        linkMode={streamingOn ? { value: linkMode, onChange: setLinkMode, quality: linkPlayer.quality } : null}
         playlistLink={linkKind?.kind === "playlist"}
         playlistHint={
           playlistHint && (!query.trim() || query.trim() === playlistHint.url) ? playlistHint : null
@@ -2385,6 +2816,7 @@ export default function App() {
           onCreatePlaylist={(name) => createPlaylist(name)}
           onTrackMenu={openTrackMenu}
           onPlaylistMenu={openPlaylistMenu}
+          streamCount={streamingOn ? streamCount : null}
         />
 
         <main className="main">
@@ -2456,7 +2888,7 @@ export default function App() {
                 track={player.track}
                 others={others}
                 mediaRef={mediaRef}
-                handlers={handlers}
+                handlers={mediaHandlers}
                 waiting={player.waiting}
                 failed={player.failed}
                 state={player}
@@ -2542,6 +2974,7 @@ export default function App() {
             openPlaylistSheet(sheet.url);
           }}
           onSave={startPlaylistBatch}
+          onStream={streamingOn ? (request) => void streamPlaylist(request) : undefined}
         />
       ) : null}
 

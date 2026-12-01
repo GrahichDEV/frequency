@@ -61,6 +61,8 @@ export function PlaylistView({
   }, [renameRequest]);
 
   const totalSize = tracks.reduce((sum, track) => sum + (track.size ?? 0), 0);
+  // Streamed entries whose add-on is off (or that went away) can't start the list.
+  const firstPlayable = tracks.find((track) => !track.missing && track.stream?.available !== false);
 
   const commitName = () => {
     const trimmed = name.trim();
@@ -111,8 +113,8 @@ export function PlaylistView({
           <button
             type="button"
             className="btn btn-accent"
-            disabled={tracks.length === 0}
-            onClick={() => tracks[0] && onPlay(tracks[0])}
+            disabled={!firstPlayable}
+            onClick={() => firstPlayable && onPlay(firstPlayable)}
           >
             <PlayFilled size={16} />
             Play

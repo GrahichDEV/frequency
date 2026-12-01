@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { LibraryFilter, LibraryItem, Playlist, Track } from "../types";
 import { formatBytes, formatLabel } from "../lib/format";
 import {
+  CloudIcon,
   DownloadIcon,
   FilmIcon,
   FolderIcon,
@@ -42,12 +43,15 @@ interface Props {
   /** Right-click on a library row / a playlist: the app's context menu. */
   onTrackMenu?: (event: React.MouseEvent, track: Track) => void;
   onPlaylistMenu?: (event: React.MouseEvent, playlist: Playlist) => void;
+  /** Items a link-player add-on streams; set only while one runs (adds the chip). */
+  streamCount?: number | null;
 }
 
 const FILTERS: { value: LibraryFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "video", label: "Video" },
   { value: "audio", label: "Audio" },
+  { value: "streaming", label: "Streaming" },
 ];
 
 export function Sidebar({
@@ -79,6 +83,7 @@ export function Sidebar({
   onCreatePlaylist,
   onTrackMenu,
   onPlaylistMenu,
+  streamCount = null,
 }: Props) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -124,20 +129,23 @@ export function Sidebar({
         </header>
 
         <div className="filters">
-          {FILTERS.map((entry) => (
+          {FILTERS.filter((entry) => entry.value !== "streaming" || streamCount !== null).map((entry) => (
             <button
               key={entry.value}
               type="button"
               className={`filter ${filter === entry.value ? "is-on" : ""}`}
               onClick={() => onFilter(entry.value)}
             >
+              {entry.value === "streaming" ? <CloudIcon size={12} /> : null}
               {entry.label}
               <span className="filter-count">
                 {entry.value === "all"
                   ? libraryCount
                   : entry.value === "video"
                     ? videoCount
-                    : audioCount}
+                    : entry.value === "audio"
+                      ? audioCount
+                      : streamCount}
               </span>
             </button>
           ))}
@@ -155,6 +163,7 @@ export function Sidebar({
             {tracks.map((track) => {
               const live = track.status === "pending" || track.status === "processing";
               const failed = track.status === "error";
+              const unavailable = track.stream?.available === false;
               return (
                 <li
                   key={track.key}
@@ -162,7 +171,9 @@ export function Sidebar({
                 >
                   <button
                     type="button"
-                    className={`side-item ${activeKey === track.key ? "is-playing" : ""}`}
+                    className={`side-item ${activeKey === track.key ? "is-playing" : ""} ${
+                      unavailable ? "is-unavailable" : ""
+                    }`}
                     onClick={() => onPlay(track)}
                     disabled={live || failed}
                     title={track.title}
@@ -188,6 +199,10 @@ export function Sidebar({
                             stroke={2.4}
                           />
                         </span>
+                      ) : track.stream ? (
+                        <span className="side-badge side-badge-stream" aria-label="Streams, not on this PC">
+                          <CloudIcon size={10} />
+                        </span>
                       ) : (
                         <span className={`side-badge side-badge-${track.mode}`}>
                           {formatLabel(track.path, track.mode)}
@@ -199,13 +214,15 @@ export function Sidebar({
                       <span className={`side-sub ${failed ? "is-error" : ""}`}>
                         {failed
                           ? (track.error ?? "Failed")
-                          : live
+                          : unavailable
+                            ? (track.stream?.note ?? "Can't be played right now")
+                            : live
                             ? track.queued
                               ? "Waiting in line…"
                               : track.percent !== null
                               ? `${Math.round(track.percent)}% · downloading`
                               : "Preparing…"
-                            : (track.channel ?? (track.mode === "mp3" ? "Audio" : "Video")) +
+                            : (track.channel ?? (track.stream ? "Streams" : track.mode === "mp3" ? "Audio" : "Video")) +
                               (track.size ? ` · ${formatBytes(track.size)}` : "")}
                       </span>
                     </span>

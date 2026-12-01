@@ -5,9 +5,16 @@ import type { Track } from "../types";
 const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** A finished item whose file is on disk. */
+/** A finished item whose file is on disk (or a streamed item that can play now). */
 const playable = (track: Track | undefined): track is Track =>
-  Boolean(track && track.status === "ready" && track.path && !track.missing && !track.error);
+  Boolean(
+    track &&
+      track.status === "ready" &&
+      track.path &&
+      !track.missing &&
+      !track.error &&
+      track.stream?.available !== false,
+  );
 
 export interface PlaybackActions {
   toggle: () => void;
@@ -93,7 +100,7 @@ export function usePlayback(fullscreenTarget?: RefObject<HTMLElement | null>) {
    * list once, so an all-broken list can't loop. When nothing else is playable
    * the current track starts over (playback never just stops).
    */
-  const advance = (current: PlaybackState, fallback?: Track[]): PlaybackState | null => {
+  const findNext = (current: PlaybackState, fallback?: Track[]): { track: Track; index: number } | null => {
     if (!current.track) return null;
     const inQueue = current.queue.length > 0;
     let list = inQueue ? current.queue : (fallback ?? contextRef.current);
@@ -107,6 +114,17 @@ export function usePlayback(fullscreenTarget?: RefObject<HTMLElement | null>) {
       const index = (at + step + list.length) % list.length;
       const candidate = list[index];
       if (!playable(candidate) || candidate.path === current.track.path) continue;
+      return { track: candidate, index };
+    }
+    return null;
+  };
+
+  const advance = (current: PlaybackState, fallback?: Track[]): PlaybackState | null => {
+    if (!current.track) return null;
+    const inQueue = current.queue.length > 0;
+    const found = findNext(current, fallback);
+    if (found) {
+      const { track: candidate, index } = found;
       // The element swaps its source after a short fade; start it once it has.
       window.setTimeout(() => {
         void mediaRef.current?.play().catch(() => undefined);
@@ -135,6 +153,14 @@ export function usePlayback(fullscreenTarget?: RefObject<HTMLElement | null>) {
   };
   const advanceRef = useRef(advance);
   advanceRef.current = advance;
+  const findNextRef = useRef(findNext);
+  findNextRef.current = findNext;
+
+  /** The track auto-advance would play next, without moving (for warming it up). */
+  const peekNext = useCallback(
+    (current: PlaybackState): Track | null => findNextRef.current(current)?.track ?? null,
+    [],
+  );
 
   /** Skip to the next item (the mini player's and the transport's "next"). */
   const next = useCallback((fallback?: Track[]) => {
@@ -277,6 +303,7 @@ export function usePlayback(fullscreenTarget?: RefObject<HTMLElement | null>) {
     unload,
     next,
     enqueue,
+    peekNext,
     actions: { toggle, seekTo, skip, changeVolume, toggleMute, cycleRate, toggleFullscreen },
   };
 }

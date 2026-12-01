@@ -4522,3 +4522,87 @@ body {
 .addon-install {
   color: #fff;
 }
+
+/* ------------------------------------------- streaming (link-player add-on) */
+
+/* Items an add-on streams: a small cloud instead of the file format. */
+.side-badge-stream {
+  display: grid;
+  place-items: center;
+  padding: 2px 3px;
+  color: #a9c8ff;
+}
+
+.card-cloud {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #a9c8ff;
+}
+
+.side-item.is-unavailable .side-thumb,
+.side-item.is-unavailable .side-title,
+.card.is-unavailable .card-img,
+.card.is-unavailable .card-title,
+.row.is-unavailable .row-thumb,
+.row.is-unavailable .row-name,
+.row.is-unavailable .type-badge {
+  opacity: 0.45;
+}
+
+.side-item.is-unavailable .side-sub,
+.card.is-unavailable .card-sub,
+.row.is-unavailable .row-sub {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.type-stream {
+  display: inline-grid;
+  place-items: center;
+  padding: 2px 8px;
+  background: rgba(140, 190, 255, 0.14);
+  color: #a9c8ff;
+}
+
+.filter svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+/* Stream | Save toggle for pasted links, next to MP4 | MP3. */
+.link-seg button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+}
+
+/* Small tooltip (native ones are switched off app-wide). */
+.titlebar-seg button[data-tip] {
+  position: relative;
+}
+
+.titlebar-seg button[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 70;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #222;
+  box-shadow: 0 10px 28px -12px #000;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}

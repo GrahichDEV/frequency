@@ -343,3 +343,10 @@ export const TagIcon = (p: IconProps) => (
     <circle cx="8" cy="8" r="1.3" />
   </Base>
 );
+
+/** Plays from a link without a file on disk (add-on streams). */
+export const CloudIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.1 4.75 4.75 0 0 0 7 18.5Z" />
+  </Base>
+);

@@ -5,6 +5,7 @@ import {
   AlertIcon,
   CheckIcon,
   CloseIcon,
+  CloudIcon,
   FilmIcon,
   FolderIcon,
   MusicIcon,
@@ -74,7 +75,23 @@ function subLine(track: Track): string {
   if (track.status === "processing") {
     return track.mode === "mp3" ? "Converting to MP3…" : "Finishing up…";
   }
+  if (track.stream) {
+    if (!track.stream.available) return track.stream.note ?? "Can't be played right now";
+    return `${track.channel ?? "Streaming"} · streams`;
+  }
   return `${track.channel ?? (track.mode === "mp3" ? "Audio" : "Video")} · ${formatBytes(track.size)}`;
+}
+
+/** Type column: the cloud for streamed items, the file format otherwise. */
+export function TypeBadge({ track }: { track: Track }) {
+  if (track.stream) {
+    return (
+      <span className="type-badge type-stream" aria-label="Streams from a link">
+        <CloudIcon size={12} />
+      </span>
+    );
+  }
+  return <span className={`type-badge type-${track.mode}`}>{formatLabel(track.path, track.mode)}</span>;
 }
 
 const isLive = (track: Track) => track.status === "pending" || track.status === "processing";
@@ -88,7 +105,9 @@ export function LibraryGrid({ tracks, activeKey, onPlay, onCancel, onRowMenu }: 
         return (
           <article
             key={track.key}
-            className={`card ${activeKey === track.key ? "is-playing" : ""} ${live ? "is-pending" : ""} ${failed ? "is-failed" : ""}`}
+            className={`card ${activeKey === track.key ? "is-playing" : ""} ${live ? "is-pending" : ""} ${failed ? "is-failed" : ""} ${
+              track.stream?.available === false ? "is-unavailable" : ""
+            }`}
             onContextMenu={onRowMenu ? (event) => onRowMenu(event, track) : undefined}
           >
             <button
@@ -120,6 +139,12 @@ export function LibraryGrid({ tracks, activeKey, onPlay, onCancel, onRowMenu }: 
 
               {track.status === "ready" && track.duration ? (
                 <span className="card-duration">{formatDuration(track.duration)}</span>
+              ) : null}
+
+              {track.stream ? (
+                <span className="card-cloud" aria-label="Streams, not on this PC">
+                  <CloudIcon size={13} />
+                </span>
               ) : null}
             </button>
 
@@ -228,7 +253,7 @@ export function LibraryTable({
   // Only rows that actually carry a file can be selected; pending or failed rows
   // have no checkbox and must never inflate the count.
   const selectable = (track: Track) =>
-    Boolean(track.path) && !isLive(track) && track.status !== "error";
+    Boolean(track.path) && !track.stream && !isLive(track) && track.status !== "error";
 
   const chosen = tracks.filter((track) => selectable(track) && selected.has(track.key));
 
@@ -304,13 +329,15 @@ export function LibraryTable({
       {tracks.map((track) => {
         const live = isLive(track);
         const failed = track.status === "error";
+        const streamed = Boolean(track.stream);
+        const unavailable = track.stream?.available === false;
         const index = tracks.indexOf(track) + 1;
         return (
           <div
             key={track.key}
             className={`row ${activeKey === track.key ? "is-playing" : ""} ${live ? "is-pending" : ""} ${
               selected.has(track.key) ? "is-selected" : ""
-            }`}
+            } ${unavailable ? "is-unavailable" : ""}`}
             onMouseDown={(event) => {
               if (selectMode && event.shiftKey) event.preventDefault();
             }}
@@ -365,7 +392,11 @@ export function LibraryTable({
               <span className="row-text">
                 <span className="row-name">{track.title}</span>
                 <span className={`row-sub ${failed ? "is-error" : ""}`}>
-                  {failed ? track.error ?? "Download failed" : (track.channel ?? "—")}
+                  {failed
+                    ? track.error ?? "Download failed"
+                    : unavailable
+                      ? (track.stream?.note ?? "Can't be played right now")
+                      : (track.channel ?? "—")}
                   {(track.tags ?? []).slice(0, 4).map((tag) => (
                     <span key={tag} className="tag-pill">
                       {tag}
@@ -376,7 +407,7 @@ export function LibraryTable({
             </span>
 
             <span className="col-type">
-              <span className={`type-badge type-${track.mode}`}>{formatLabel(track.path, track.mode)}</span>
+              <TypeBadge track={track} />
             </span>
 
             <span className="col-size">
@@ -384,7 +415,9 @@ export function LibraryTable({
                 ? track.percent !== null
                   ? `${Math.round(track.percent)}%`
                   : "…"
-                : formatBytes(track.size)}
+                : streamed
+                  ? "—"
+                  : formatBytes(track.size)}
             </span>
 
             <span className="col-added">
@@ -447,19 +480,21 @@ export function LibraryTable({
                   >
                     <PlusIcon size={15} />
                   </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Show in folder"
-                    aria-label="Show in folder"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (track.path) onReveal(track.path);
-                    }}
-                  >
-                    <FolderIcon size={15} />
-                  </button>
-                  {onRedownload ? (
+                  {streamed ? null : (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Show in folder"
+                      aria-label="Show in folder"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (track.path) onReveal(track.path);
+                      }}
+                    >
+                      <FolderIcon size={15} />
+                    </button>
+                  )}
+                  {onRedownload && !streamed ? (
                     <button
                       type="button"
                       className="icon-btn"
@@ -476,7 +511,7 @@ export function LibraryTable({
                     <button
                       type="button"
                       className="icon-btn is-danger"
-                      aria-label="Remove from library"
+                      aria-label={streamed ? "Remove from streaming" : "Remove from library"}
                       onClick={(event) => {
                         event.stopPropagation();
                         setConfirmKey(track.key);

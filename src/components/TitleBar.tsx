@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Ref } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Mode } from "../types";
 import { Dropdown } from "./Dropdown";
-import { CloseIcon, DownloadIcon, GearIcon, SearchIcon, SidebarIcon } from "./Icons";
+import { CloseIcon, CloudIcon, DownloadIcon, GearIcon, PlayFilled, SearchIcon, SidebarIcon } from "./Icons";
 import { ArtistAvatar } from "./ArtistAvatar";
 
 const appWindow = getCurrentWindow();
@@ -77,6 +77,15 @@ interface Props {
   playlistHint?: { count: number | null } | null;
   onSaveAll?: () => void;
   onDismissHint?: () => void;
+  /**
+   * Set while an add-on can play links: the Stream | Save toggle (what Enter does
+   * with a pasted link) and, for Stream, the add-on's own quality choice.
+   */
+  linkMode?: {
+    value: "stream" | "save";
+    onChange: (value: "stream" | "save") => void;
+    quality: { value: string; options: { value: string; label: string }[]; set: (value: string) => void } | null;
+  } | null;
 }
 
 /** Frameless title bar: drag strip, centred search, download options and window controls. */
@@ -100,12 +109,15 @@ export function TitleBar({
   playlistHint = null,
   onSaveAll,
   onDismissHint,
+  linkMode = null,
 }: Props) {
   const [maximized, setMaximized] = useState(false);
   const [focused, setFocused] = useState(false);
   const [activeArtist, setActiveArtist] = useState(-1);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const options = mode === "mp4" ? MP4_QUALITIES : MP3_QUALITIES;
+  // Stream on: links play as audio, so only MP3 shows and the add-on's quality applies.
+  const streaming = linkMode?.value === "stream";
 
   useEffect(() => {
     let alive = true;
@@ -224,7 +236,9 @@ export function TitleBar({
           }}
           placeholder={
             urlLike
-              ? "Press Enter to download this link"
+              ? streaming && !playlistLink
+                ? "Press Enter to stream this link"
+                : "Press Enter to download this link"
               : "Search your library, or paste a link"
           }
           spellCheck={false}
@@ -236,10 +250,16 @@ export function TitleBar({
             type="button"
             className="titlebar-go"
             title={playlistLink ? "Choose what to save from this playlist" : "Download this link"}
-            aria-label={playlistLink ? "Choose what to save from this playlist" : "Download this link"}
+            aria-label={
+              playlistLink
+                ? "Choose what to save from this playlist"
+                : streaming
+                  ? "Stream this link"
+                  : "Download this link"
+            }
             onClick={submit}
           >
-            <DownloadIcon size={13} />
+            {streaming && !playlistLink ? <PlayFilled size={12} /> : <DownloadIcon size={13} />}
           </button>
         ) : query ? (
           <button
@@ -303,33 +323,76 @@ export function TitleBar({
 
       <div className="titlebar-right">
         <div className="titlebar-options">
-          <div className="titlebar-seg">
-            <button
-              type="button"
-              className={mode === "mp4" ? "is-on" : ""}
-              onClick={() => onMode("mp4")}
-              title="Download as MP4"
-            >
-              MP4
-            </button>
-            <button
-              type="button"
-              className={mode === "mp3" ? "is-on" : ""}
-              onClick={() => onMode("mp3")}
-              disabled={!ffmpegAvailable}
-              title={ffmpegAvailable ? "Download as MP3" : "ffmpeg is required for MP3"}
-            >
-              MP3
-            </button>
-          </div>
-          <Dropdown
-            value={quality}
-            options={options}
-            onChange={onQuality}
-            ariaLabel="Download quality"
-            align="end"
-            className="dd-quality"
-          />
+          {linkMode ? (
+            <div className="titlebar-seg link-seg" role="group" aria-label="Pasted links">
+              <button
+                type="button"
+                className={linkMode.value === "stream" ? "is-on" : ""}
+                aria-pressed={linkMode.value === "stream"}
+                aria-label="Stream: add links to your library without saving them"
+                data-tip="Stream — add to your library without saving"
+                onClick={() => linkMode.onChange("stream")}
+              >
+                <CloudIcon size={15} />
+              </button>
+              <button
+                type="button"
+                className={linkMode.value === "save" ? "is-on" : ""}
+                aria-pressed={linkMode.value === "save"}
+                aria-label="Save links to this PC"
+                data-tip="Save to this PC"
+                onClick={() => linkMode.onChange("save")}
+              >
+                <DownloadIcon size={14} />
+              </button>
+            </div>
+          ) : null}
+          {streaming ? (
+            <div className="titlebar-seg">
+              <button type="button" className="is-on" aria-label="Streaming is audio only" data-tip="Streaming is audio only">
+                MP3
+              </button>
+            </div>
+          ) : (
+            <div className="titlebar-seg">
+              <button
+                type="button"
+                className={mode === "mp4" ? "is-on" : ""}
+                onClick={() => onMode("mp4")}
+                title="Download as MP4"
+              >
+                MP4
+              </button>
+              <button
+                type="button"
+                className={mode === "mp3" ? "is-on" : ""}
+                onClick={() => onMode("mp3")}
+                disabled={!ffmpegAvailable}
+                title={ffmpegAvailable ? "Download as MP3" : "ffmpeg is required for MP3"}
+              >
+                MP3
+              </button>
+            </div>
+          )}
+          {streaming && linkMode?.quality ? (
+            <Dropdown
+              value={linkMode.quality.value}
+              options={linkMode.quality.options}
+              onChange={linkMode.quality.set}
+              ariaLabel="Streaming quality"
+              align="end"
+              className="dd-quality"
+            />
+          ) : streaming ? null : (
+            <Dropdown
+              value={quality}
+              options={options}
+              onChange={onQuality}
+              ariaLabel="Download quality"
+              align="end"
+              className="dd-quality"
+            />
+          )}
         </div>
 
         <div className="win-controls">

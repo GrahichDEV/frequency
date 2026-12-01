@@ -1,6 +1,6 @@
 export type Mode = "mp4" | "mp3";
 
-export type LibraryFilter = "all" | "video" | "audio";
+export type LibraryFilter = "all" | "video" | "audio" | "streaming";
 
 export type JobStatus =
   | "starting"
@@ -215,6 +215,33 @@ export interface Track {
   category?: string | null;
   /** A download waiting for a free slot in the queue. */
   queued?: boolean;
+  /** Where the player loads the media from when it isn't the file at `path`. */
+  src?: string | null;
+  /** Set for items an add-on plays from a link (`path` is then an `addon:` ref). */
+  stream?: StreamInfo;
+}
+
+/** A link-player item as a track: which add-on plays it, and whether it can. */
+export interface StreamInfo {
+  addonId: string;
+  itemId: string;
+  available: boolean;
+  note: string | null;
+}
+
+/** One item of a `link-player` add-on's list (docs/addons.md). */
+export interface LinkItem {
+  id: string;
+  /** Canonical page link. */
+  url: string;
+  title: string;
+  channel: string | null;
+  thumbnail: string | null;
+  /** Seconds. */
+  duration: number | null;
+  addedAt: number;
+  available: boolean;
+  note: string | null;
 }
 
 /** A download in flight — the card exists before the job even starts. */
@@ -242,6 +269,8 @@ export interface PendingDownload {
   /** The "Save playlist" batch this download belongs to, and its source position. */
   batchId?: string | null;
   batchIndex?: number;
+  /** "Keep offline": the `addon:` ref this download replaces once it is saved. */
+  streamRef?: string | null;
 }
 /** One field of an add-on's settings, as declared in its manifest. */
 export interface AddonSettingSpec {

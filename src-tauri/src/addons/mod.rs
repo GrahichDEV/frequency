@@ -712,6 +712,38 @@ pub fn library_changed(app: &AppHandle) {
     });
 }
 
+/// Running add-ons that offer `capability`, in id order (for the phone server).
+pub fn running_with_capability(app: &AppHandle, capability: &str) -> Vec<String> {
+    let Some(host) = app.try_state::<Arc<AddonHost>>() else { return Vec::new() };
+    let mut running: Vec<String> = host
+        .procs
+        .lock()
+        .map(|procs| {
+            procs
+                .iter()
+                .filter(|(_, p)| p.status == Status::Running)
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    running.retain(|id| {
+        host.load_manifest(id)
+            .is_ok_and(|manifest| manifest.capabilities.iter().any(|cap| cap == capability))
+    });
+    running.sort();
+    running
+}
+
+/// A JSON `GET` to a running add-on from Rust code (same rules as `addons_call`).
+pub fn get_json(app: &AppHandle, id: &str, path: &str, timeout: Duration) -> Result<Value, String> {
+    if !manifest::valid_id(id) || !proxy::valid_api_path(path) {
+        return Err("Unknown add-on route.".into());
+    }
+    let host = app.try_state::<Arc<AddonHost>>().ok_or("Add-ons are not ready yet.")?;
+    let target = host.target(id).ok_or("This add-on is not running.")?;
+    proxy::call_json(&target, "GET", path, None, timeout)
+}
+
 /// Media from a running add-on (shared by the `addon://` protocol and the phone).
 pub fn fetch_media(app: &AppHandle, id: &str, path: &str, range: Option<&str>) -> proxy::Media {
     if !manifest::valid_id(id) {

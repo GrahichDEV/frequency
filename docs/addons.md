@@ -11,6 +11,7 @@ This document is the reference for add-on authors and for anyone reviewing how a
 - [Environment variables](#environment-variables)
 - [Protocol v1](#protocol-v1)
 - [Capabilities](#capabilities)
+  - [link-player](#link-player)
 - [How Frequency reaches an add-on](#how-frequency-reaches-an-add-on)
 - [Security model](#security-model)
 - [Building and packing the example](#building-and-packing-the-example)
@@ -178,9 +179,63 @@ Each capability defines its own routes under `/v1/` (see below). Frequency's UI 
 | Capability | Status | Contract |
 | --- | --- | --- |
 | `example` | stable | `GET /v1/hello` → `{"message": "<text>"}`. Settings shows the message on the add-on's card while it runs. For testing and as a template. |
-| `link-player` | reserved | For add-ons that play media from a link without saving it. This build knows the name (so such an add-on installs without a warning, and the UI can ask `hasCapability("link-player")`) but has no UI for it yet; its routes will be specified here when that UI ships. |
+| `link-player` | stable | Plays links without saving files: the add-on keeps a list of links and serves their audio by byte range. See [link-player](#link-player) below. |
 
 Unknown capability names are ignored with a warning, so an add-on can declare a capability a newer Frequency introduces and still install on an older one.
+
+### link-player
+
+An add-on with this capability lets Frequency play links without saving them. The add-on owns a list of links (its "items"), resolves each one to audio when it is played, and serves that audio through the media proxy. Frequency shows the items in the library next to saved files, plays them in its own player, and lets them go into playlists.
+
+**Items.** Every route that returns an item uses this shape:
+
+```json
+{
+  "id": "5b02656703397fce",
+  "url": "https://example.org/watch/123",
+  "title": "A song",
+  "channel": "An artist",
+  "thumbnail": "https://example.org/art/123.jpg",
+  "duration": 353,
+  "addedAt": 1796157400243,
+  "available": true,
+  "note": null
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Opaque and stable (for example a hash of the canonical link). Characters `A–Z a–z 0–9 - _`, at most 64. |
+| `url` | The canonical page link (what "Open source link" opens and "Keep offline" downloads). |
+| `title`, `channel` | Strings; `channel` may be `null`. |
+| `thumbnail` | An `https://` image link or `null`. |
+| `duration` | Seconds or `null`. |
+| `addedAt` | Milliseconds since the epoch; the library sorts by it. |
+| `available` | `false` when the item can't be played (private, removed, blocked…). Frequency greys it out. |
+| `note` | A sentence for the user when `available` is `false`, else `null`. |
+
+**Routes** (all with the bearer token; errors are `{"error": "…"}` as everywhere):
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/link/resolve` | `{"url"}` | `{"item"}`: details only, nothing is saved. |
+| `GET /v1/link/items` | | `{"items": [item, …]}`: the saved list. |
+| `POST /v1/link/items` | `{"url", "title"?, "channel"?, "thumbnail"?, "duration"?}` | `{"item"}`: resolves the link and saves it. The same link again returns the saved item (idempotent by canonical link). When `title` is given (Frequency does this for playlist entries it already listed), the add-on may save the given details at once and resolve on first play. A link that can't be played at all is either saved with `available: false` and a `note`, or refused with a `4xx` and an error. |
+| `DELETE /v1/link/items/{id}` | | `204`. |
+| `GET /v1/link/media/{id}` | (`Range` header) | The audio, through the media proxy. `206 Partial Content` with `Content-Range`, `Content-Length`, `Content-Type` (`audio/mp4`, `audio/webm`, …) and `Accept-Ranges: bytes` for range requests; `200` with `Content-Length` for full ones. The total length must be known. An item that turns out to be unplayable answers `410` with an error (and is marked unavailable in the list). |
+| `POST /v1/link/prefetch/{id}` | | `204`. Get ready to play this item soon (resolve it now). With `?force=1`, drop whatever is cached and resolve it again. |
+
+**Storage.** The add-on keeps its list in `<FREQUENCY_LIBRARY_DIR>/<add-on id>.json` (for example `{"version": 1, "items": […]}`) so it moves with the library folder, and writes it atomically (temporary file, then rename). The file holds links and their details only, never media addresses or media.
+
+**Settings.** If the add-on declares a `choice` setting with the key `quality`, Frequency also shows it in the title bar while pasted links are set to Stream.
+
+**What Frequency does with it** (only while an enabled, running add-on has this capability; otherwise nothing of this shows):
+
+- The title bar gets a *Stream | Save* toggle next to *MP4 | MP3*, remembered between launches. With Stream on, Enter on a pasted link calls `POST /v1/link/items` and starts playing the item; with Save on it downloads as before. A whole playlist still opens the playlist panel, which then also offers *Stream all* (`POST /v1/link/items` per chosen entry, with the details it already has).
+- Items appear in the library among saved files with a cloud mark, and under a *Streaming* filter chip. They play with `src = http://addon.localhost/<id>/v1/link/media/<item id>` as audio, with title, artist and artwork in the player, mini player and media controls. About 15 seconds before the end of a track Frequency calls `prefetch` for the next item in the queue. On a media error it calls `prefetch?force=1`, reloads at the same position once, and otherwise skips to the next track.
+- Playlists store an item as `addon:<add-on id>:<item id>` in `paths` (in `library.json`). These entries are kept when the add-on is off or removed; they show as unavailable until it runs again.
+- *Keep offline* downloads the item's `url` as MP3 through Frequency's own downloader, puts the new file in place of the `addon:` entry in every playlist, and then calls `DELETE /v1/link/items/{id}`. *Remove from streaming* calls `DELETE` and takes the entry out of playlists.
+- With "Listen on your phone" on, the phone's library also lists the items (`art` = `thumbnail`) and plays them through `/addon/<id>/v1/link/media/<item id>`.
 
 In the frontend, `useAddons()` (`src/lib/addons.tsx`) exposes the installed add-ons, the running ones, `hasCapability(cap)` and `withCapability(cap)`, and `addonUrl(id, path)` builds the proxied media URL.
 

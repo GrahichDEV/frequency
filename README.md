@@ -55,6 +55,8 @@ Add-ons are separate programs that add features to Frequency. Install one from S
 
 Add-ons run on your PC with the same rights as Frequency, so only install ones you trust. They talk to Frequency only over `127.0.0.1` with a secret that changes on every start, and they end when Frequency ends.
 
+An add-on can also let Frequency play links without saving them: its items then show up in your library with a small cloud, can go into playlists, and can be kept offline later with one click.
+
 For authors: the package format, manifest, lifecycle, protocol and security model are in [docs/addons.md](docs/addons.md). [`addons/hello/`](addons/hello) is a complete example add-on with a script that builds and packs it.
 
 ## Use it responsibly

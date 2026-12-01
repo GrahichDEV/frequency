@@ -232,6 +232,14 @@ button {
   letter-spacing: 0.04em;
 }
 
+/* Streamed through an add-on, no file on the PC. */
+.badge-stream {
+  display: inline-grid;
+  place-items: center;
+  background: rgba(140, 190, 255, 0.16);
+  color: #a9c8ff;
+}
+
 .row-time {
   flex: none;
   color: var(--text-3);

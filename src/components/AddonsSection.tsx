@@ -11,7 +11,7 @@ import { Switch } from "./Switch";
 /** What each known capability means, in words a listener understands. */
 const CAPABILITY_WORDS: Record<string, string> = {
   example: "Shows an example message here in Settings.",
-  "link-player": "Plays media from links you give it, without saving them to your library.",
+  "link-player": "Plays links you paste without saving files. They show up in your library with a cloud.",
 };
 
 const TRUST_WARNING =

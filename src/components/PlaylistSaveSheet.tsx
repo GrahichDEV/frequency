@@ -26,6 +26,8 @@ interface Props {
   onClose: () => void;
   onRetry: () => void;
   onSave: (request: PlaylistSaveRequest) => void;
+  /** Set while an add-on can play links: adds the chosen entries for streaming instead. */
+  onStream?: (request: PlaylistSaveRequest) => void;
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -42,6 +44,7 @@ export function PlaylistSaveSheet({
   onClose,
   onRetry,
   onSave,
+  onStream,
 }: Props) {
   const [mode, setMode] = useState<Mode>(defaultMode === "mp3" && !ffmpegAvailable ? "mp4" : defaultMode);
   const [quality, setQuality] = useState(defaultQuality);
@@ -116,6 +119,24 @@ export function PlaylistSaveSheet({
       else next.add(index);
       return next;
     });
+
+  const request = (): PlaylistSaveRequest | null =>
+    info
+      ? {
+          info,
+          entries: chosen,
+          mode,
+          quality,
+          playlist: makePlaylist
+            ? { name: trimmedName, existingId: existing && addToExisting ? existing.id : null }
+            : null,
+        }
+      : null;
+  const canStream = Boolean(info) && chosen.length > 0 && playlistOk;
+  const stream = () => {
+    const next = request();
+    if (next && canStream && onStream) onStream(next);
+  };
 
   const save = () => {
     if (!info || !canSave) return;
@@ -328,6 +349,11 @@ export function PlaylistSaveSheet({
               <button type="button" className="btn btn-quiet btn-sm" onClick={onClose}>
                 Cancel
               </button>
+              {onStream ? (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!canStream} onClick={stream}>
+                  Stream {chosen.length === available.length ? "all" : chosen.length}
+                </button>
+              ) : null}
               <button type="button" className="btn btn-accent btn-sm" disabled={!canSave} onClick={save}>
                 {actionLabel}
               </button>

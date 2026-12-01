@@ -410,6 +410,11 @@ fn opaque_id(stored_path: &str) -> String {
     digest[..16].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// An add-on's item id as it may appear in a phone URL path.
+fn is_link_item_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 fn is_id(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -469,7 +474,8 @@ fn build_catalog(app: &AppHandle) -> Catalog {
     let mut media = HashMap::new();
     let mut art = HashMap::new();
     let mut ids_by_path = HashMap::new();
-    let mut items = Vec::with_capacity(doc.items.len());
+    // (added, item): streamed items sit among the files, newest first.
+    let mut items: Vec<(u64, serde_json::Value)> = Vec::with_capacity(doc.items.len());
 
     for item in &doc.items {
         let path = PathBuf::from(&item.path);
@@ -486,7 +492,7 @@ fn build_catalog(app: &AppHandle) -> Catalog {
             }),
             None => None,
         };
-        items.push(json!({
+        items.push((item.added_at, json!({
             "id": id,
             "title": crate::commands::clean_title(&item.title),
             "channel": item.channel,
@@ -495,9 +501,50 @@ fn build_catalog(app: &AppHandle) -> Catalog {
             "duration": item.duration,
             "size": item.size,
             "art": artwork,
-        }));
+        })));
         ids_by_path.insert(item.path.to_lowercase(), id.clone());
         media.insert(id, path);
+    }
+
+    // Items a running `link-player` add-on streams: the phone plays them through the
+    // add-on proxy (`/addon/<id>/v1/link/media/<item>`), like the desktop does.
+    for addon in crate::addons::running_with_capability(app, "link-player") {
+        let Ok(answer) = crate::addons::get_json(app, &addon, "/v1/link/items", Duration::from_secs(5)) else {
+            continue;
+        };
+        let Some(list) = answer.get("items").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for entry in list {
+            let Some(item_id) = entry.get("id").and_then(serde_json::Value::as_str).filter(|id| is_link_item_id(id))
+            else {
+                continue;
+            };
+            if entry.get("available").and_then(serde_json::Value::as_bool) == Some(false) {
+                continue;
+            }
+            let reference = format!("addon:{addon}:{item_id}");
+            let id = opaque_id(&reference);
+            if ids_by_path.contains_key(&reference.to_lowercase()) {
+                continue;
+            }
+            let text = |key: &str| entry.get(key).and_then(serde_json::Value::as_str).map(str::to_string);
+            let artwork = text("thumbnail").filter(|url| url.starts_with("https://"));
+            let added = entry.get("addedAt").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            items.push((added, json!({
+                "id": id,
+                "title": crate::commands::clean_title(&text("title").unwrap_or_default()),
+                "channel": text("channel"),
+                "mode": "mp3",
+                "format": "Stream",
+                "stream": true,
+                "duration": entry.get("duration").and_then(serde_json::Value::as_f64),
+                "size": null,
+                "art": artwork,
+                "src": format!("/addon/{addon}/v1/link/media/{item_id}"),
+            })));
+            ids_by_path.insert(reference.to_lowercase(), id);
+        }
     }
 
     let playlists: Vec<_> = doc
@@ -513,6 +560,8 @@ fn build_catalog(app: &AppHandle) -> Catalog {
         })
         .collect();
 
+    items.sort_by(|a, b| b.0.cmp(&a.0));
+    let items: Vec<serde_json::Value> = items.into_iter().map(|(_, item)| item).collect();
     let json = json!({ "items": items, "playlists": playlists }).to_string();
     Catalog {
         built: Instant::now(),

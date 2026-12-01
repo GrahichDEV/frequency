@@ -171,6 +171,17 @@ function filtered() {
   );
 }
 
+/** A cloud instead of the file format: streamed through an add-on, not on the PC. */
+function streamBadge() {
+  const badge = el("span", "badge badge-stream");
+  badge.setAttribute("aria-label", "Streams, not on the PC");
+  badge.innerHTML =
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.1 4.75 4.75 0 0 0 7 18.5Z"/></svg>';
+  return badge;
+}
+
 function trackRow(item, onPlay) {
   const li = el("li");
   const row = el("button", "row");
@@ -181,7 +192,7 @@ function trackRow(item, onPlay) {
   const text = el("span", "row-text");
   text.append(el("span", "row-title", item.title));
   const sub = el("span", "row-sub");
-  sub.append(el("span", "badge", item.format));
+  sub.append(item.stream ? streamBadge() : el("span", "badge", item.format));
   if (item.channel) sub.append(el("span", "row-sub-text", item.channel));
   text.append(sub);
 
@@ -345,7 +356,8 @@ function start(index) {
   const other = next === video ? audio : video;
   if (other.getAttribute("src")) stopElement(other);
   state.el = next;
-  next.src = `/media/${item.id}`;
+  // Streamed items come through their add-on; everything else is a file.
+  next.src = item.src || `/media/${item.id}`;
   next.play().catch(() => {
     // Autoplay refused (no gesture yet): the play button starts it.
     updateButtons();

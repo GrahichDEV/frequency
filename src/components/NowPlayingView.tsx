@@ -95,7 +95,10 @@ export function NowPlayingView({
   const queueTracks = inQueue ? state.queue : others;
   const queueTitle = inQueue ? (state.queueLabel ?? "Playlist") : "More in your library";
   // Chromium cannot decode these containers, so they are streamed live instead.
-  const src = useMemo(() => (path ? convertFileSrc(path) : ""), [path]);
+  // Streamed items come from their add-on (`src`), everything else from the file.
+  const streamSrc = track.src ?? null;
+  const src = useMemo(() => streamSrc ?? (path ? convertFileSrc(path) : ""), [streamSrc, path]);
+  const streamed = Boolean(track.stream);
   const ambientRef = useRef<HTMLCanvasElement | null>(null);
   const isVideo = track.mode === "mp4";
 
@@ -187,7 +190,7 @@ export function NowPlayingView({
           </button>
           <div className="np-titles">
             <span className={`np-kicker np-kicker-${track.mode}`}>
-              {track.mode === "mp3" ? "Audio" : "Video"}
+              {streamed ? "Streaming" : track.mode === "mp3" ? "Audio" : "Video"}
             </span>
             <h1 className="np-title" title={track.title}>
               {track.title}
@@ -223,15 +226,17 @@ export function NowPlayingView({
               <SparkIcon size={14} />
               Ambient
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="Show in folder"
-              aria-label="Show in folder"
-              onClick={() => path && onReveal(path)}
-            >
-              <FolderIcon size={17} />
-            </button>
+            {streamed ? null : (
+              <button
+                type="button"
+                className="icon-btn"
+                title="Show in folder"
+                aria-label="Show in folder"
+                onClick={() => path && onReveal(path)}
+              >
+                <FolderIcon size={17} />
+              </button>
+            )}
           </div>
         </header>
 
