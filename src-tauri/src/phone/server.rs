@@ -17,12 +17,12 @@ use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use futures_util::StreamExt;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, watch};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -57,6 +57,7 @@ struct Catalog {
 pub struct Shared {
     app: AppHandle,
     key: Arc<RwLock<String>>,
+    sends: Arc<super::sends::Sends>,
     catalog: Mutex<Option<Arc<Catalog>>>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     /// Flips to true when the user switches the server off: running streams end too.
@@ -64,10 +65,11 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(app: AppHandle, key: Arc<RwLock<String>>) -> Arc<Self> {
+    pub fn new(app: AppHandle, key: Arc<RwLock<String>>, sends: Arc<super::sends::Sends>) -> Arc<Self> {
         Arc::new(Self {
             app,
             key,
+            sends,
             catalog: Mutex::new(None),
             failures: Mutex::new(HashMap::new()),
             closed: watch::channel(false).0,
@@ -158,6 +160,9 @@ pub async fn serve(listener: std::net::TcpListener, shared: Arc<Shared>, stopped
         .route("/icon-512.png", get(|| async { asset(ICON_512, "image/png", "public, max-age=86400") }))
         .route("/apple-touch-icon.png", get(|| async { asset(APPLE_ICON, "image/png", "public, max-age=86400") }))
         .route("/api/library", get(library))
+        .route("/api/capabilities", get(capabilities))
+        .route("/api/send", post(send))
+        .route("/api/sends", get(sends))
         .route("/media/{id}", get(media))
         .route("/art/{id}", get(art))
         // Media from a running add-on, same proxy as the desktop's addon:// protocol.
@@ -327,6 +332,70 @@ async fn library(State(shared): State<Arc<Shared>>) -> Response {
         Some(catalog) => asset(catalog.json.clone(), "application/json", "no-store"),
         None => (StatusCode::INTERNAL_SERVER_ERROR, "The library could not be read").into_response(),
     }
+}
+
+/// Whether a running add-on can stream links (then "Stream" is offered on the phone).
+async fn can_stream(shared: &Arc<Shared>) -> bool {
+    let app = shared.app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        !crate::addons::running_with_capability(&app, "link-player").is_empty()
+    })
+    .await
+    .unwrap_or(false)
+}
+
+fn json_response(status: StatusCode, body: serde_json::Value) -> Response {
+    let mut response = asset(body.to_string(), "application/json", "no-store");
+    *response.status_mut() = status;
+    response
+}
+
+fn json_error(status: StatusCode, message: &str) -> Response {
+    json_response(status, json!({ "error": message }))
+}
+
+async fn capabilities(State(shared): State<Arc<Shared>>) -> Response {
+    let stream = can_stream(&shared).await;
+    json_response(StatusCode::OK, shared.sends.capabilities(stream))
+}
+
+/// `POST /api/send {url, action, mode?, quality?}`: hands the link to the main window,
+/// which runs it like a link pasted into the title bar.
+async fn send(
+    State(shared): State<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !shared.sends.allow(peer.ip()) {
+        return json_error(StatusCode::TOO_MANY_REQUESTS, "That's a lot of links at once. Try again in a minute.");
+    }
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !is_json {
+        return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send JSON.");
+    }
+    if body.len() > 8 * 1024 {
+        return json_error(StatusCode::PAYLOAD_TOO_LARGE, "That link is too long.");
+    }
+    let stream = can_stream(&shared).await;
+    let request = match shared.sends.validate(&body, stream) {
+        Ok(request) => request,
+        Err(message) => return json_error(StatusCode::BAD_REQUEST, message),
+    };
+    let event = shared.sends.record(request);
+    let id = event.id.clone();
+    if shared.app.emit_to("main", super::sends::EVENT, event).is_err() {
+        shared.sends.fail(&id, "Frequency on the PC didn't take the link.");
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "Frequency on the PC didn't take the link.");
+    }
+    json_response(StatusCode::ACCEPTED, json!({ "id": id, "status": "queued" }))
+}
+
+async fn sends(State(shared): State<Arc<Shared>>) -> Response {
+    json_response(StatusCode::OK, shared.sends.list())
 }
 
 async fn media(State(shared): State<Arc<Shared>>, UrlPath(id): UrlPath<String>, request: Request) -> Response {

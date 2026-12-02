@@ -278,6 +278,37 @@ export interface PendingDownload {
   batchIndex?: number;
   /** "Keep offline": the `addon:` ref this download replaces once it is saved. */
   streamRef?: string | null;
+  /** A link sent from the phone: its request id, for progress reports. */
+  phoneId?: string | null;
+}
+
+/** A link sent from the phone page (`phone://send`). */
+export interface PhoneSend {
+  id: string;
+  url: string;
+  action: "save" | "stream";
+  mode: Mode;
+  quality: string;
+}
+
+export interface PhoneSendDefaults {
+  action: "save" | "stream";
+  mode: Mode;
+  quality: string;
+  formats: Mode[];
+  mp4: { value: string; label: string }[];
+  mp3: { value: string; label: string }[];
+}
+
+export type PhoneSendStatus = "queued" | "waiting" | "saving" | "processing" | "done" | "failed" | "added";
+
+export interface PhoneSendUpdate {
+  id: string;
+  status: PhoneSendStatus;
+  percent?: number | null;
+  title?: string | null;
+  error?: string | null;
+  playlist?: { name: string; done: number; total: number } | null;
 }
 /** One field of an add-on's settings, as declared in its manifest. */
 export interface AddonSettingSpec {

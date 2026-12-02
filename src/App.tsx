@@ -11,6 +11,8 @@ import type {
   LibraryItem,
   Mode,
   PendingDownload,
+  PhoneSend,
+  PhoneSendUpdate,
   Playlist,
   PlaylistEntry,
   PlaylistInfo,
@@ -31,7 +33,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 
 const DISCORD_KEY = "frequency.discord";
 const LINK_MODE_KEY = "frequency.linkMode";
-import { TitleBar } from "./components/TitleBar";
+import { MP3_QUALITIES, MP4_QUALITIES, TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { LibraryGrid, LibraryTable } from "./components/Library";
 import { FolderIcon } from "./components/Icons";
@@ -74,6 +76,16 @@ const MAX_ACTIVE_PER_BATCH = 2;
  * Lives in memory only: closing the app mid-batch drops the items not started or not
  * finished yet; finished ones are already in library.json and the playlist.
  */
+/**
+ * A link sent from the phone, while the PC works on it: one download in the queue, a
+ * playlist being listed, a "Save playlist" batch, or an add to the streaming list.
+ */
+type PhoneJob =
+  | { kind: "single"; seen: boolean }
+  | { kind: "listing" }
+  | { kind: "batch"; batchId: string }
+  | { kind: "stream" };
+
 interface PlaylistBatch {
   id: string;
   name: string;
@@ -596,6 +608,20 @@ export default function App() {
   );
 
 
+  // ---- links sent from the phone (progress reports) ---------------------------
+  const phoneJobsRef = useRef<Map<string, PhoneJob>>(new Map());
+  const phoneReportedRef = useRef<Map<string, string>>(new Map());
+  /** Tells the phone server how a sent link is doing; unchanged states are not resent. */
+  const reportPhone = useCallback((update: PhoneSendUpdate) => {
+    const key = JSON.stringify(update);
+    if (phoneReportedRef.current.get(update.id) === key) return;
+    phoneReportedRef.current.set(update.id, key);
+    if (update.status === "done" || update.status === "added" || update.status === "failed") {
+      phoneJobsRef.current.delete(update.id);
+    }
+    void api.phoneSendUpdate(update).catch(() => undefined);
+  }, []);
+
   // ---- "Save playlist" batches ----------------------------------------------
   const batchesRef = useRef<Map<string, PlaylistBatch>>(new Map());
   const [batchView, setBatchView] = useState<PlaylistBatch[]>([]);
@@ -616,8 +642,28 @@ export default function App() {
       if (batch.skipped) parts.push(`${batch.skipped} canceled`);
       if (batch.unavailable) parts.push(`${batch.unavailable} unavailable`);
       notify(`${stopped ? "Stopped " : ""}“${batch.name}”: ${parts.join(" · ")}`);
+      for (const [phoneId, job] of phoneJobsRef.current) {
+        if (job.kind !== "batch" || job.batchId !== batch.id) continue;
+        const nothing = batch.done + batch.inLibrary === 0 && batch.total > 0;
+        const notes = [];
+        if (stopped) notes.push("stopped on the PC");
+        if (batch.failed) notes.push(`${batch.failed} failed`);
+        reportPhone({
+          id: phoneId,
+          status: nothing ? "failed" : "done",
+          title: batch.name,
+          error: nothing
+            ? stopped
+              ? "Canceled on the PC."
+              : "Nothing could be saved."
+            : notes.length
+              ? notes.join(" · ")
+              : null,
+          playlist: { name: batch.name, done: batch.done + batch.inLibrary, total: batch.total + batch.inLibrary },
+        });
+      }
     },
-    [notify, touchBatches],
+    [notify, touchBatches, reportPhone],
   );
 
   const batchStep = useCallback(
@@ -714,13 +760,14 @@ export default function App() {
         });
       }
       setPending((current) => current.filter((row) => row.id !== entry.id));
+      if (entry.phoneId && !entry.batchId) reportPhone({ id: entry.phoneId, status: "done", title: item.title });
       if (entry.batchId) batchStep(entry.batchId, "done");
       else notify(entry.streamRef ? `“${item.title}” is kept offline now` : `“${item.title}” is in your library`);
       if (entry.channel) {
         upsertArtist(entry.channel, { channelUrl: entry.channelUrl ?? null });
       }
     },
-    [persist, notify, upsertArtist, batchStep],
+    [persist, notify, upsertArtist, batchStep, reportPhone],
   );
 
   /** A batch item that failed or was canceled: dropped from the list and counted. */
@@ -819,13 +866,18 @@ export default function App() {
       };
 
       setPending((current) => [entry, ...current]);
-      searchInputRef.current?.blur();
+      // A link from the phone must not take the focus from someone typing on the PC.
+      if (!entry.phoneId) searchInputRef.current?.blur();
     },
     [addMode, addQuality, ready],
   );
 
   /** Opens the "Save playlist" panel; set further down, used when a link turns out to be one. */
   const openPlaylistRef = useRef<(url: string) => void>(() => undefined);
+  /** The phone's counterpart: saves the whole playlist with the defaults, no panel. */
+  const phonePlaylistRef = useRef<(url: string, phoneId: string, mode: Mode, quality: string) => void>(
+    () => undefined,
+  );
 
   const runDownload = useCallback(
     async (localId: string) => {
@@ -848,12 +900,14 @@ export default function App() {
           // The link is a playlist (album, set, …): let the user choose what to save.
           if (info.playlistCount !== null && !entry.replaces) {
             settledRef.current.add(localId);
+            if (entry.phoneId) phoneJobsRef.current.set(entry.phoneId, { kind: "listing" });
             setPending((current) => current.filter((row) => row.id !== localId));
-            openPlaylistRef.current(entry.url);
+            if (entry.phoneId) phonePlaylistRef.current(entry.url, entry.phoneId, entry.mode, entry.quality);
+            else openPlaylistRef.current(entry.url);
             return;
           }
 
-          notify(`Downloading “${info.title}”`);
+          notify(entry.phoneId ? `Added from your phone: “${cleanTitle(info.title)}”` : `Downloading “${info.title}”`);
           patch({
             title: cleanTitle(info.title),
             channel: info.uploader,
@@ -934,6 +988,35 @@ export default function App() {
       void runDownload(row.id);
     }
   }, [pending, runDownload]);
+
+  // Single downloads sent from the phone: their queue state is what the phone shows.
+  useEffect(() => {
+    const present = new Set<string>();
+    for (const row of pending) {
+      if (!row.phoneId || row.batchId) continue;
+      const job = phoneJobsRef.current.get(row.phoneId);
+      if (job?.kind !== "single") continue;
+      job.seen = true;
+      present.add(row.phoneId);
+      const title = row.title;
+      if (row.status === "error" || row.status === "canceled") {
+        reportPhone({ id: row.phoneId, status: "failed", title, error: row.error ?? "Download failed." });
+      } else if (row.status === "queued") {
+        reportPhone({ id: row.phoneId, status: "waiting", title });
+      } else if (row.status === "processing") {
+        reportPhone({ id: row.phoneId, status: "processing", title });
+      } else {
+        const percent = row.status === "downloading" && row.percent !== null ? Math.floor(row.percent) : null;
+        reportPhone({ id: row.phoneId, status: "saving", title, percent });
+      }
+    }
+    // Gone from the list without finishing: canceled on the PC.
+    for (const [phoneId, job] of phoneJobsRef.current) {
+      if (job.kind === "single" && job.seen && !present.has(phoneId)) {
+        reportPhone({ id: phoneId, status: "failed", error: "Canceled on the PC." });
+      }
+    }
+  }, [pending, reportPhone]);
 
   const [conversion, setConversion] = useState<{
     title: string;
@@ -1747,7 +1830,7 @@ export default function App() {
   );
 
   const startPlaylistBatch = useCallback(
-    (request: PlaylistSaveRequest) => {
+    (request: PlaylistSaveRequest, phoneId?: string) => {
       if (!ready) {
         setEngineError("The download engine is still starting up.");
         return;
@@ -1839,8 +1922,10 @@ export default function App() {
         unavailable: request.info.entries.filter((entry) => !entry.available).length,
         positions,
       };
-      setSheet(null);
+      // The phone's batches leave a panel someone has open on the PC alone.
+      if (!phoneId) setSheet(null);
       batchesRef.current.set(batchId, batch);
+      if (phoneId) phoneJobsRef.current.set(phoneId, { kind: "batch", batchId });
       if (rows.length === 0) {
         endBatch(batch);
         return;
@@ -1857,10 +1942,10 @@ export default function App() {
    * asked, into a Frequency playlist in their original order.
    */
   const streamPlaylist = useCallback(
-    async (request: PlaylistSaveRequest) => {
-      setSheet(null);
+    async (request: PlaylistSaveRequest, fromPhone = false) => {
+      if (!fromPhone) setSheet(null);
       const entries = request.entries.filter((entry) => entry.available && entry.url);
-      if (entries.length === 0) return;
+      if (entries.length === 0) return { added: 0, failed: 0, name: null as string | null };
       notify(`Adding ${entries.length} ${entries.length === 1 ? "item" : "items"} to streaming…`);
       const refs: (string | null)[] = entries.map(() => null);
       let failed = 0;
@@ -1909,9 +1994,127 @@ export default function App() {
       if (name) parts.push(`playlist “${name}”`);
       if (failed) parts.push(`${failed} failed`);
       notify(parts.join(" · "));
+      return { added: added.length, failed, name };
     },
     [notify, persist],
   );
+
+  // ---- links sent from the phone ---------------------------------------------
+  // The phone page (src-tauri/phone) posts a link; the phone server hands it over as
+  // `phone://send`. It runs through the same paths as a link pasted into the title
+  // bar, with the phone's Save/Stream and format choice, without changing the title
+  // bar's own toggles. Progress goes back with `reportPhone`.
+
+  /** A playlist with the panel's defaults: every available entry, a playlist named after it. */
+  const phoneRequest = useCallback((info: PlaylistInfo, mode: Mode, quality: string): PlaylistSaveRequest => {
+    const name = info.title.trim() || "Playlist";
+    const existing = playlistsRef.current.find(
+      (playlist) => playlist.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    return {
+      info,
+      entries: info.entries.filter((entry) => entry.available),
+      mode,
+      quality,
+      playlist: { name, existingId: existing?.id ?? null },
+    };
+  }, []);
+
+  const phoneSavePlaylist = useCallback(
+    async (url: string, phoneId: string, mode: Mode, quality: string) => {
+      phoneJobsRef.current.set(phoneId, { kind: "listing" });
+      reportPhone({ id: phoneId, status: "saving" });
+      try {
+        const info = await loadPlaylist(url);
+        notify(`Added from your phone: “${info.title}”`);
+        reportPhone({ id: phoneId, status: "saving", title: info.title });
+        startPlaylistBatch(phoneRequest(info, mode, quality), phoneId);
+      } catch (cause) {
+        reportPhone({ id: phoneId, status: "failed", error: String(cause) || "Could not open that playlist." });
+      }
+    },
+    [loadPlaylist, notify, phoneRequest, reportPhone, startPlaylistBatch],
+  );
+  phonePlaylistRef.current = (url, phoneId, mode, quality) => void phoneSavePlaylist(url, phoneId, mode, quality);
+
+  /** Stream: into the add-on's list (a playlist: "Stream all"), without playing it here. */
+  const phoneStream = useCallback(
+    async (url: string, phoneId: string) => {
+      phoneJobsRef.current.set(phoneId, { kind: "stream" });
+      reportPhone({ id: phoneId, status: "processing" });
+      try {
+        if (classifyLink(url).kind === "playlist") {
+          const info = await loadPlaylist(url);
+          reportPhone({ id: phoneId, status: "processing", title: info.title });
+          notify(`Added from your phone: “${info.title}”`);
+          const request = phoneRequest(info, addMode, addQuality);
+          const result = await streamPlaylist(request, true);
+          reportPhone({
+            id: phoneId,
+            status: result.added > 0 ? "added" : "failed",
+            title: info.title,
+            error: result.added > 0 ? (result.failed ? `${result.failed} failed` : null) : "Nothing could be added.",
+            playlist: { name: result.name ?? info.title, done: result.added, total: request.entries.length },
+          });
+          return;
+        }
+        const track = await linkPlayerRef.current.add(url);
+        if (!track.stream?.available) {
+          reportPhone({
+            id: phoneId,
+            status: "failed",
+            title: track.title,
+            error: track.stream?.note ?? "This link can't be played.",
+          });
+          return;
+        }
+        notify(`Added from your phone: “${track.title}”`);
+        reportPhone({ id: phoneId, status: "added", title: track.title });
+      } catch (cause) {
+        reportPhone({ id: phoneId, status: "failed", error: String(cause) || "The link could not be added." });
+      }
+    },
+    [addMode, addQuality, loadPlaylist, notify, phoneRequest, reportPhone, streamPlaylist],
+  );
+
+  useTauriEvent<PhoneSend>("phone://send", (request) => {
+    const fail = (error: string) => reportPhone({ id: request.id, status: "failed", error });
+    if (request.action === "stream") {
+      if (!linkPlayerRef.current.addonId) {
+        fail("Streaming isn't available on the PC right now.");
+        return;
+      }
+      void phoneStream(request.url, request.id);
+      return;
+    }
+    if (!ready) {
+      fail("The download engine on the PC is still starting up. Try again in a moment.");
+      return;
+    }
+    // Same branching as Enter in the title bar, with the phone's format and quality.
+    if (classifyLink(request.url).kind === "playlist") {
+      void phoneSavePlaylist(request.url, request.id, request.mode, request.quality);
+      return;
+    }
+    phoneJobsRef.current.set(request.id, { kind: "single", seen: false });
+    queueDownload(request.url, request.mode, request.quality, undefined, undefined, { phoneId: request.id });
+  });
+
+  // The phone's "Add" tab starts from the title bar's choices.
+  const ffmpegReady = env ? Boolean(env.ffmpeg) : null;
+  useEffect(() => {
+    if (ffmpegReady === null) return;
+    void api
+      .phoneSetSendDefaults({
+        action: streamingOn ? linkMode : "save",
+        mode: addMode,
+        quality: addQuality,
+        formats: ffmpegReady ? ["mp4", "mp3"] : ["mp4"],
+        mp4: MP4_QUALITIES,
+        mp3: MP3_QUALITIES,
+      })
+      .catch(() => undefined);
+  }, [ffmpegReady, streamingOn, linkMode, addMode, addQuality]);
 
   const cancelBatch = useCallback(
     (batchId: string) => {
@@ -1969,6 +2172,22 @@ export default function App() {
     },
     [pending],
   );
+
+  // "Save playlist" batches sent from the phone: overall progress and counts.
+  useEffect(() => {
+    for (const [phoneId, job] of phoneJobsRef.current) {
+      if (job.kind !== "batch") continue;
+      const batch = batchesRef.current.get(job.batchId);
+      if (!batch) continue;
+      reportPhone({
+        id: phoneId,
+        status: "saving",
+        title: batch.name,
+        percent: Math.floor(batchProgress(batch)),
+        playlist: { name: batch.name, done: batch.done + batch.inLibrary, total: batch.total + batch.inLibrary },
+      });
+    }
+  }, [batchView, batchProgress, reportPhone]);
 
   const focusAddBar = useCallback(() => {
     setSidebarOpen(true);

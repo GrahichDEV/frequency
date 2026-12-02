@@ -11,6 +11,8 @@ import type {
   LibraryItem,
   Mode,
   Playlist,
+  PhoneSendDefaults,
+  PhoneSendUpdate,
   PhoneStatus,
   PlaylistInfo,
   ScannedFile,
@@ -52,6 +54,10 @@ export const api = {
   phoneStatus: () => invoke<PhoneStatus>("phone_status"),
   phoneSetEnabled: (enabled: boolean) => invoke<PhoneStatus>("phone_set_enabled", { enabled }),
   phoneNewKey: () => invoke<PhoneStatus>("phone_new_key"),
+  /** The title bar's choices, which links sent from the phone start from. */
+  phoneSetSendDefaults: (defaults: PhoneSendDefaults) => invoke<void>("phone_set_send_defaults", { defaults }),
+  /** Progress of a link sent from the phone (shown in its "Add" tab). */
+  phoneSendUpdate: (update: PhoneSendUpdate) => invoke<void>("phone_send_update", { update }),
   addonsList: () => invoke<AddonInfo[]>("addons_list"),
   addonsInspect: (zipPath: string) => invoke<AddonPreview>("addons_inspect", { zipPath }),
   addonsInstall: (zipPath: string, expectedId?: string) =>

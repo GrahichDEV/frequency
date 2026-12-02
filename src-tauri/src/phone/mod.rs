@@ -6,6 +6,7 @@
 //! key from the QR code. The key lives in `phone.json` in the app data folder so the
 //! code keeps working across restarts until the user asks for a new link.
 
+mod sends;
 mod server;
 mod tailscale;
 
@@ -26,6 +27,8 @@ pub struct PhoneState {
     /// Shared with the running server, so a new key takes effect at once.
     key: Arc<RwLock<String>>,
     running: Mutex<Option<Running>>,
+    /// Links sent from the phone, and the title bar choices they default to.
+    sends: Arc<sends::Sends>,
 }
 
 struct Running {
@@ -202,7 +205,7 @@ fn start(app: &AppHandle, state: &PhoneState) -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
     let (stop, stopped) = oneshot::channel();
-    let shared = server::Shared::new(app.clone(), state.key.clone());
+    let shared = server::Shared::new(app.clone(), state.key.clone(), state.sends.clone());
     tauri::async_runtime::spawn(server::serve(listener, shared, stopped));
     *running = Some(Running { port, stop });
     Ok(())
@@ -259,4 +262,17 @@ pub fn phone_new_key(app: AppHandle, state: State<'_, PhoneState>) -> Result<Pho
         *slot = key;
     }
     status(&app, &state)
+}
+
+/// The main window reports the title bar's Save/Stream, format and quality choices,
+/// which the phone's "Add" tab starts from (and which `POST /api/send` validates against).
+#[tauri::command]
+pub fn phone_set_send_defaults(state: State<'_, PhoneState>, defaults: sends::SendDefaults) {
+    state.sends.set_defaults(defaults);
+}
+
+/// Progress of a link sent from the phone, as the main window works on it.
+#[tauri::command]
+pub fn phone_send_update(state: State<'_, PhoneState>, update: sends::SendUpdate) -> Result<(), String> {
+    state.sends.update(update)
 }

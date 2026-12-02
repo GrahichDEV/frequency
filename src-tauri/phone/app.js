@@ -117,12 +117,35 @@ async function load() {
     showState("offline");
     return;
   }
-  const data = await response.json();
+  applyLibrary(await response.json());
+  render();
+}
+
+function applyLibrary(data) {
   state.items = data.items || [];
   state.playlists = (data.playlists || []).filter((playlist) => playlist.items.length > 0);
   state.byId = new Map(state.items.map((item) => [item.id, item]));
   state.loaded = true;
+}
+
+/** Fetches the library again without a loading screen (after a sent link finished). */
+async function refreshLibrary() {
+  try {
+    const response = await fetch("/api/library", { cache: "no-store", credentials: "same-origin" });
+    if (!response.ok) return;
+    applyLibrary(await response.json());
+  } catch {
+    return;
+  }
+  if (state.tab === "add") {
+    renderSends();
+    return;
+  }
+  // Don't pull the search box out from under someone typing.
+  if (document.activeElement && document.activeElement.classList.contains("search")) return;
+  const y = window.scrollY;
   render();
+  window.scrollTo(0, y);
 }
 
 function showState(kind) {
@@ -157,7 +180,8 @@ function render() {
     tab.classList.toggle("is-on", on);
     tab.setAttribute("aria-selected", String(on));
   });
-  if (state.tab === "library") renderLibrary();
+  if (state.tab === "add") renderAdd();
+  else if (state.tab === "library") renderLibrary();
   else if (state.playlistId) renderPlaylist(state.playlistId);
   else renderPlaylists();
 }
@@ -324,6 +348,456 @@ function renderPlaylist(id) {
 function markCurrentRows() {
   const id = currentItem()?.id;
   $$(".row[data-id]").forEach((row) => row.classList.toggle("is-current", row.dataset.id === id));
+}
+
+// ---------------------------------------------------------------------------
+// "Add": send a link to the PC, which saves it or adds it for streaming exactly like
+// a link pasted into its title bar.
+
+const SEND_ICONS = {
+  save: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>',
+  stream: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.1 4.75 4.75 0 0 0 7 18.5Z"/></svg>',
+  paste: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="4" width="10" height="4" rx="1.2"/><path d="M8.5 6H6.5A1.5 1.5 0 0 0 5 7.5v11A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-11A1.5 1.5 0 0 0 17.5 6h-2"/></svg>',
+  clear: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 16.8v.2"/><circle cx="12" cy="12" r="9"/></svg>',
+};
+
+const ACTIVE_SENDS = new Set(["queued", "waiting", "saving", "processing"]);
+
+const send = {
+  /** `/api/capabilities`, or null until loaded. */
+  caps: null,
+  /** The phone's own choice; null = the PC's default. */
+  action: null,
+  mode: null,
+  quality: null,
+  url: "",
+  busy: false,
+  error: "",
+  list: [],
+  /** Ids that were already finished when last seen (no library refresh for those). */
+  finished: null,
+  timer: 0,
+  /** False once a request failed because the link expired. */
+  signedIn: true,
+};
+
+// Reading the clipboard needs a secure context (https), which the LAN page isn't:
+// then the field and the keyboard's own paste are the way in.
+const canPaste = () => Boolean(window.isSecureContext && navigator.clipboard && navigator.clipboard.readText);
+
+const hasActiveSends = () => send.list.some((entry) => ACTIVE_SENDS.has(entry.status));
+
+function shortUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname === "/" ? "" : parsed.pathname;
+    return parsed.hostname.replace(/^www\./, "") + path + parsed.search;
+  } catch {
+    return url;
+  }
+}
+
+function sendStatus(entry) {
+  const list = entry.playlist;
+  const percent = entry.percent != null ? `${Math.round(entry.percent)}%` : null;
+  switch (entry.status) {
+    case "queued":
+      return "Sent to the PC";
+    case "waiting":
+      return "Waiting for a free slot";
+    case "saving":
+      if (list && list.total) return `Saving ${list.done} of ${list.total}${percent ? ` · ${percent}` : ""}`;
+      return percent ? `Saving · ${percent}` : "Starting…";
+    case "processing":
+      return entry.action === "stream" ? "Adding…" : "Finishing…";
+    case "done":
+      if (list) return `Saved ${list.done} of ${list.total} · playlist “${list.name}”${entry.error ? ` · ${entry.error}` : ""}`;
+      return "Saved on your PC";
+    case "added":
+      if (list) return `${list.done} of ${list.total} ready to stream${entry.error ? ` · ${entry.error}` : ""}`;
+      return "Ready to play";
+    default:
+      if (/unsupported url/i.test(entry.error || "")) return "Nothing on that page Frequency can save or play.";
+      return entry.error || "That didn't work.";
+  }
+}
+
+/** What to play or open for a finished send: the newest library item with its title. */
+function sentTarget(entry) {
+  if (entry.status !== "done" && entry.status !== "added") return null;
+  if (entry.playlist) {
+    const name = entry.playlist.name.trim().toLowerCase();
+    const playlist = state.playlists.find((list) => list.name.trim().toLowerCase() === name);
+    return playlist ? { playlist } : null;
+  }
+  if (!entry.title) return null;
+  // The PC and the catalog tidy titles slightly differently (full-width letters, quotes).
+  const plain = (text) => (text || "").normalize("NFKC").replace(/[“”"'‘’]/g, "").trim().toLowerCase();
+  const wanted = plain(entry.title);
+  const item = state.items.find((candidate) => plain(candidate.title) === wanted);
+  return item ? { item } : null;
+}
+
+async function loadCapabilities() {
+  try {
+    const response = await fetch("/api/capabilities", { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 401) {
+      send.signedIn = false;
+      return;
+    }
+    if (!response.ok) return;
+    send.caps = await response.json();
+  } catch {
+    // Offline: the send button says so when tapped.
+  }
+}
+
+/** The phone's choice, falling back to what the PC's title bar has selected. */
+function choices() {
+  const caps = send.caps;
+  if (!caps) return { action: "save", mode: "mp4", quality: null, options: [] };
+  let action = send.action || caps.defaults.action;
+  if (action === "stream" && !caps.stream) action = "save";
+  let mode = send.mode || caps.defaults.mode;
+  if (!caps.formats.includes(mode)) mode = caps.formats[0] || "mp4";
+  const options = caps.qualities[mode] || [];
+  let quality = send.quality;
+  if (!options.some((option) => option.value === quality)) {
+    quality = mode === caps.defaults.mode ? caps.defaults.quality : options[0] && options[0].value;
+  }
+  return { action, mode, quality, options };
+}
+
+function segmented(label, options, value, onChange) {
+  const group = el("div", "seg");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", label);
+  for (const option of options) {
+    const button = el("button", `seg-btn${option.value === value ? " is-on" : ""}`);
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", String(option.value === value));
+    if (option.icon) button.innerHTML = option.icon;
+    button.append(option.label);
+    if (option.disabled) button.disabled = true;
+    button.addEventListener("click", () => onChange(option.value));
+    group.append(button);
+  }
+  return group;
+}
+
+function renderAdd() {
+  view.replaceChildren();
+  if (!send.signedIn) {
+    showState("expired");
+    return;
+  }
+
+  const form = el("form", "add");
+  form.noValidate = true;
+  form.append(el("h2", "add-title", "Send a link to your PC"));
+
+  const field = el("div", "add-field");
+  const input = el("input", "add-input");
+  input.type = "url";
+  input.inputMode = "url";
+  input.placeholder = "Paste a link";
+  input.autocomplete = "off";
+  input.setAttribute("autocapitalize", "off");
+  input.setAttribute("autocorrect", "off");
+  input.spellcheck = false;
+  input.enterKeyHint = "send";
+  input.setAttribute("aria-label", "Link");
+  input.value = send.url;
+  const side = el("button", "add-side");
+  side.type = "button";
+  const syncSide = () => {
+    const filled = input.value.length > 0;
+    side.hidden = !filled && !canPaste();
+    side.innerHTML = filled ? SEND_ICONS.clear : SEND_ICONS.paste;
+    side.setAttribute("aria-label", filled ? "Clear" : "Paste");
+  };
+  input.addEventListener("input", () => {
+    send.url = input.value;
+    send.error = "";
+    errorBox.hidden = true;
+    syncSide();
+  });
+  side.addEventListener("click", async () => {
+    if (input.value) {
+      input.value = "";
+      send.url = "";
+      syncSide();
+      input.focus();
+      return;
+    }
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) {
+        input.value = text;
+        send.url = text;
+        syncSide();
+      }
+    } catch {
+      toast("Couldn't read the clipboard. Long-press the field and paste.");
+      input.focus();
+    }
+  });
+  syncSide();
+  field.append(input, side);
+
+  const options = el("div", "add-options");
+  const errorBox = el("p", "add-error");
+  errorBox.setAttribute("role", "alert");
+  errorBox.hidden = !send.error;
+  errorBox.textContent = send.error;
+
+  const submit = el("button", "btn-send");
+  submit.type = "submit";
+
+  const fillOptions = () => {
+    const pick = choices();
+    options.replaceChildren();
+    const caps = send.caps;
+    if (caps && caps.stream) {
+      options.append(
+        segmented(
+          "Save or stream",
+          [
+            { value: "save", label: "Save", icon: SEND_ICONS.save },
+            { value: "stream", label: "Stream", icon: SEND_ICONS.stream },
+          ],
+          pick.action,
+          (value) => {
+            send.action = value;
+            fillOptions();
+          },
+        ),
+      );
+    }
+    if (pick.action === "save") {
+      const row = el("div", "add-row");
+      row.append(
+        segmented(
+          "Format",
+          [
+            { value: "mp4", label: "MP4", disabled: caps ? !caps.formats.includes("mp4") : false },
+            { value: "mp3", label: "MP3", disabled: caps ? !caps.formats.includes("mp3") : false },
+          ],
+          pick.mode,
+          (value) => {
+            send.mode = value;
+            send.quality = null;
+            fillOptions();
+          },
+        ),
+      );
+      if (pick.options.length) {
+        const select = el("select", "add-select");
+        select.setAttribute("aria-label", "Quality");
+        for (const option of pick.options) {
+          const node = el("option", null, option.label);
+          node.value = option.value;
+          node.selected = option.value === pick.quality;
+          select.append(node);
+        }
+        select.addEventListener("change", () => {
+          send.quality = select.value;
+        });
+        row.append(select);
+      }
+      options.append(row);
+      options.append(el("p", "add-note", "Saved into your library on the PC. Playlists are saved whole, in their order."));
+    } else {
+      options.append(el("p", "add-note", "Added to your library on the PC without saving a file. Plays right away."));
+    }
+    if (caps && !caps.ready) options.append(el("p", "add-note", "Frequency on the PC is still starting…"));
+    submit.innerHTML = pick.action === "stream" ? SEND_ICONS.stream : SEND_ICONS.save;
+    submit.append(send.busy ? "Sending…" : "Send to PC");
+    submit.disabled = send.busy;
+  };
+  fillOptions();
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitSend(input, errorBox, fillOptions);
+  });
+  form.append(field, options, errorBox, submit);
+
+  const recent = el("section", "sends-wrap");
+  recent.id = "sends";
+  view.append(form, recent);
+  renderSends();
+
+  // Fresh each time the tab opens: an add-on may have been switched on or off.
+  loadCapabilities().then(() => {
+    if (!form.isConnected) return;
+    if (!send.signedIn) renderAdd();
+    else fillOptions();
+  });
+  pollSends();
+}
+
+async function submitSend(input, errorBox, fillOptions) {
+  if (send.busy) return;
+  const showError = (message) => {
+    send.error = message;
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+  let url = input.value.trim();
+  if (!url) {
+    showError("Paste a link first.");
+    input.focus();
+    return;
+  }
+  // "example.com/watch?v=…" without a scheme is fine; anything else that isn't web is not.
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = `https://${url}`;
+  if (!/^https?:\/\//i.test(url)) {
+    showError("Only web links (http or https) can be sent.");
+    return;
+  }
+  const pick = choices();
+  const body = { url, action: pick.action };
+  if (pick.action === "save") {
+    body.mode = pick.mode;
+    if (pick.quality) body.quality = pick.quality;
+  }
+
+  send.busy = true;
+  fillOptions();
+  let response;
+  try {
+    response = await fetch("/api/send", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    response = null;
+  }
+  send.busy = false;
+  fillOptions();
+
+  if (!response) {
+    showError("Frequency isn't reachable. Is the PC on and Frequency running?");
+    return;
+  }
+  if (response.status === 401) {
+    send.signedIn = false;
+    renderAdd();
+    return;
+  }
+  if (!response.ok) {
+    const answer = await response.json().catch(() => null);
+    showError((answer && answer.error) || "The PC didn't take that link. Try again.");
+    // Streaming may have just been switched off on the PC.
+    loadCapabilities().then(fillOptions);
+    return;
+  }
+  send.url = "";
+  send.error = "";
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
+  input.blur();
+  toast(pick.action === "stream" ? "Sent. The PC adds it for streaming." : "Sent. The PC is saving it.");
+  pollSends();
+}
+
+function renderSends() {
+  const box = document.getElementById("sends");
+  if (!box) return;
+  box.replaceChildren();
+  if (send.list.length === 0) return;
+  box.append(el("h3", "sends-title", "Recent"));
+  const list = el("ul", "rows sends");
+  for (const entry of send.list) {
+    const li = el("li");
+    const target = sentTarget(entry);
+    const row = el(target ? "button" : "div", `row send-row is-${entry.status}`);
+    if (target) row.type = "button";
+
+    const icon = el("span", "send-icon");
+    icon.innerHTML =
+      entry.status === "failed"
+        ? SEND_ICONS.alert
+        : entry.status === "done" || entry.status === "added"
+          ? SEND_ICONS.check
+          : entry.action === "stream"
+            ? SEND_ICONS.stream
+            : SEND_ICONS.save;
+
+    const text = el("span", "row-text");
+    text.append(el("span", "row-title", entry.title || (entry.playlist && entry.playlist.name) || shortUrl(entry.url)));
+    const sub = el("span", "row-sub");
+    if (entry.action === "stream") sub.append(streamBadge());
+    else if (entry.mode) sub.append(el("span", "badge", entry.mode.toUpperCase()));
+    sub.append(el("span", "row-sub-text", sendStatus(entry)));
+    text.append(sub);
+    if (ACTIVE_SENDS.has(entry.status)) {
+      const bar = el("span", `send-bar${entry.percent == null ? " is-busy" : ""}`);
+      const fill = el("span");
+      if (entry.percent != null) fill.style.width = `${Math.max(3, Math.min(100, entry.percent))}%`;
+      bar.append(fill);
+      text.append(bar);
+    }
+    row.append(icon, text);
+
+    if (target) {
+      const go = el("span", "row-chevron");
+      go.innerHTML = target.item ? ICONS.play.replace("<svg ", '<svg width="18" height="18" ') : ICONS.chevron;
+      row.append(go);
+      row.setAttribute("aria-label", target.item ? `Play ${target.item.title}` : `Open ${target.playlist.name}`);
+      row.addEventListener("click", () => {
+        if (target.item) {
+          const ids = state.items.map((item) => item.id);
+          playQueue(ids, ids.indexOf(target.item.id));
+        } else {
+          state.tab = "playlists";
+          state.playlistId = target.playlist.id;
+          render();
+          window.scrollTo(0, 0);
+        }
+      });
+    }
+    li.append(row);
+    list.append(li);
+  }
+  box.append(list);
+}
+
+async function pollSends() {
+  clearTimeout(send.timer);
+  let answer = null;
+  try {
+    const response = await fetch("/api/sends", { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 401) send.signedIn = false;
+    else if (response.ok) answer = await response.json();
+  } catch {
+    // Try again on the next tick.
+  }
+  if (answer && Array.isArray(answer.sends)) {
+    const finishedNow = new Set(
+      answer.sends.filter((entry) => entry.status === "done" || entry.status === "added").map((entry) => entry.id),
+    );
+    const fresh = send.finished ? [...finishedNow].filter((id) => !send.finished.has(id)) : [];
+    send.finished = finishedNow;
+    send.list = answer.sends;
+    if (fresh.length) {
+      // New items are in the library now (streamed ones play at once).
+      const first = send.list.find((entry) => entry.id === fresh[0]);
+      if (first) toast(`${first.status === "added" ? "Ready to play" : "Saved"}: “${first.title || shortUrl(first.url)}”`);
+      await refreshLibrary();
+    }
+    if (state.tab === "add") renderSends();
+  }
+  clearTimeout(send.timer);
+  if (document.visibilityState !== "visible") return;
+  if (hasActiveSends()) send.timer = setTimeout(pollSends, 2000);
+  else if (state.tab === "add") send.timer = setTimeout(pollSends, 15000);
 }
 
 // ---------------------------------------------------------------------------
@@ -542,7 +1016,7 @@ $$(".tab").forEach((tab) =>
   tab.addEventListener("click", () => {
     if (state.tab === tab.dataset.tab && tab.dataset.tab === "playlists") state.playlistId = null;
     state.tab = tab.dataset.tab;
-    if (!state.loaded) {
+    if (!state.loaded && state.tab !== "add") {
       load();
       return;
     }
@@ -588,7 +1062,12 @@ if ("mediaSession" in navigator) {
 
 // Coming back to the app (e.g. after the PC was asleep) refreshes the list.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && !state.loaded) load();
+  if (document.visibilityState !== "visible") {
+    clearTimeout(send.timer);
+    return;
+  }
+  if (!state.loaded && state.tab !== "add") load();
+  if (state.tab === "add" || hasActiveSends()) pollSends();
 });
 
 load();

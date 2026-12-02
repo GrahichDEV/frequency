@@ -262,6 +262,8 @@ pub fn run() {
             phone::phone_status,
             phone::phone_set_enabled,
             phone::phone_new_key,
+            phone::phone_set_send_defaults,
+            phone::phone_send_update,
             addons::addons_list,
             addons::addons_inspect,
             addons::addons_install,

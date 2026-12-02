@@ -236,6 +236,7 @@ An add-on with this capability lets Frequency play links without saving them. Th
 - Playlists store an item as `addon:<add-on id>:<item id>` in `paths` (in `library.json`). These entries are kept when the add-on is off or removed; they show as unavailable until it runs again.
 - *Keep offline* downloads the item's `url` as MP3 through Frequency's own downloader, puts the new file in place of the `addon:` entry in every playlist, and then calls `DELETE /v1/link/items/{id}`. *Remove from streaming* calls `DELETE` and takes the entry out of playlists.
 - With "Listen on your phone" on, the phone's library also lists the items (`art` = `thumbnail`) and plays them through `/addon/<id>/v1/link/media/<item id>`.
+- A link sent from the phone with **Stream** reaches the add-on the same way as one pasted on the PC: the main window calls `POST /v1/link/items` (a playlist link: one call per entry, like "Stream all"). Nothing new to implement.
 
 In the frontend, `useAddons()` (`src/lib/addons.tsx`) exposes the installed add-ons, the running ones, `hasCapability(cap)` and `withCapability(cap)`, and `addonUrl(id, path)` builds the proxied media URL.
 
