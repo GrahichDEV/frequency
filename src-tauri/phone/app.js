@@ -822,11 +822,45 @@ function stopElement(media) {
   media.load();
 }
 
+/**
+ * Phones pause a <video> as soon as the page is hidden (screen off, another app), and
+ * the lock-screen controls go with it. The <audio> element plays a video file's sound
+ * just as well and keeps going, so while the page is hidden everything plays there.
+ */
+function elementFor(item) {
+  return isVideo(item) && document.visibilityState === "visible" ? video : audio;
+}
+
+/** Moves the current item to another element at the same position. */
+function moveTo(target, playing) {
+  const from = state.el;
+  const src = from && from.getAttribute("src");
+  if (!from || from === target || !src) return;
+  const at = from.currentTime;
+  state.el = target;
+  stopElement(from);
+  target.src = src;
+  const seek = () => {
+    try {
+      target.currentTime = at;
+    } catch {
+      // Not seekable yet; starts from the top.
+    }
+  };
+  if (target.readyState >= 1) seek();
+  else target.addEventListener("loadedmetadata", seek, { once: true });
+  if (playing) target.play().catch(() => updateButtons());
+  updateButtons();
+  const item = currentItem();
+  if (item) updateMediaSession(item);
+}
+
 function start(index) {
   const item = state.byId.get(state.queue[index]);
   if (!item) return;
   state.index = index;
-  const next = isVideo(item) ? video : audio;
+  state.intent = "play";
+  const next = elementFor(item);
   const other = next === video ? audio : video;
   if (other.getAttribute("src")) stopElement(other);
   state.el = next;
@@ -864,8 +898,20 @@ function toggle() {
     if (items.length) playQueue(items.map((item) => item.id), 0);
     return;
   }
-  if (media.paused) media.play().catch(() => toast("Couldn't start playback."));
-  else media.pause();
+  if (media.paused) play();
+  else pause();
+}
+
+function play() {
+  if (!state.el) return;
+  state.intent = "play";
+  state.el.play().catch(() => toast("Couldn't start playback."));
+}
+
+function pause() {
+  if (!state.el) return;
+  state.intent = "pause";
+  state.el.pause();
 }
 
 function seekTo(seconds) {
@@ -1043,8 +1089,8 @@ function updateMediaSession(item) {
 
 if ("mediaSession" in navigator) {
   const handlers = {
-    play: () => state.el && state.el.play(),
-    pause: () => state.el && state.el.pause(),
+    play,
+    pause,
     previoustrack: previous,
     nexttrack: () => next(),
     seekto: (details) => seekTo(details.seekTime),
@@ -1060,11 +1106,29 @@ if ("mediaSession" in navigator) {
   }
 }
 
+// The browser paused the video because the page went away, not the user: carry on in
+// the audio element (the visibilitychange below usually gets there first).
+video.addEventListener("pause", () => {
+  if (state.el === video && document.visibilityState !== "visible" && state.intent === "play") {
+    moveTo(audio, true);
+  }
+});
+
 // Coming back to the app (e.g. after the PC was asleep) refreshes the list.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
     clearTimeout(send.timer);
+    // Keep playing with the screen off or in another app.
+    if (state.el === video) moveTo(audio, !video.paused);
     return;
+  }
+  const item = currentItem();
+  if (item && state.el) {
+    // Back on screen: a video shows its picture again, from where the sound got to.
+    if (isVideo(item) && state.el === audio) moveTo(video, !audio.paused);
+    // Some browsers drop the lock-screen controls while the page was away.
+    updateMediaSession(item);
+    updateButtons();
   }
   if (!state.loaded && state.tab !== "add") load();
   if (state.tab === "add" || hasActiveSends()) pollSends();
