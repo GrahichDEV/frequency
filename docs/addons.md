@@ -266,6 +266,8 @@ The URL is always the loopback address. The add-on sends requests there with the
 
 Settings › Listen on your phone shows `uri` as a second QR code, *Phone app (anywhere)*, while the phone server is on, refreshed every few seconds with the connected phones and whether each one is connected directly or through a relay (`path`: `direct`, `relay` or `none`). `POST /v1/remote/pairing/renew` (same answer) is the card's **New pairing code** button: the add-on replaces its pairing secret, so paired phones have to scan again. What the code contains and how phones prove it is up to the add-on.
 
+**Windows Firewall.** Direct peer-to-peer connections arrive as inbound UDP, which Windows Firewall drops for a program without a rule, so phones would only ever get the (slower) relay. When a `remote-access` add-on is installed or updated, Frequency checks for an enabled inbound allow rule covering the add-on's program and, if there is none, asks Windows once for one (a UAC prompt): rule *Frequency add-on: &lt;id&gt;*, inbound, UDP, that program only, all profiles. If the user declines, the *Phone app (anywhere)* card says direct connections are blocked and offers **Allow in Windows Firewall**, which asks again (`addons_firewall_status` / `addons_firewall_allow`, only for add-ons with this capability). The rule is tied to the program's path, which stays the same across updates. Removing the add-on leaves it in place; it then matches no program.
+
 ## How Frequency reaches an add-on
 
 ```

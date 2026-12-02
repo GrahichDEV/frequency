@@ -12,6 +12,7 @@
 //! `/addon/<id>/v1/...`. Nothing here knows what an add-on does: capabilities are
 //! just strings the UI can look for.
 
+pub mod firewall;
 pub mod job;
 pub mod manifest;
 pub mod package;
@@ -249,6 +250,15 @@ impl AddonHost {
         let bytes = std::fs::read(addons_dir(&self.app).join(id).join("manifest.json"))
             .map_err(|_| "This add-on is not installed.".to_string())?;
         manifest::parse(&bytes, &app_version(&self.app))
+    }
+
+    /// The add-on's program for this PC, inside its install folder.
+    fn program_path(&self, id: &str) -> Result<PathBuf, String> {
+        let manifest = self.load_manifest(id)?;
+        let entry = manifest
+            .entry_for_platform()
+            .ok_or_else(|| format!("{} has no program for this PC.", manifest.name))?;
+        Ok(entry.split(['/', '\\']).fold(addons_dir(&self.app).join(id), |path, part| path.join(part)))
     }
 
     /// Where a running add-on can be reached, if it is running.
@@ -903,10 +913,58 @@ pub async fn addons_install(app: AppHandle, zip_path: String, expected_id: Optio
         if enabled {
             host.start_in_background(manifest.id.clone());
         }
+        // Direct phone connections need an inbound firewall rule: ask Windows once, now
+        // (one UAC prompt), in the background. Settings offers it again if declined.
+        if manifest.capabilities.iter().any(|cap| cap == REMOTE_ACCESS) {
+            if let Ok(program) = host.program_path(&manifest.id) {
+                let id = manifest.id.clone();
+                std::thread::spawn(move || {
+                    if firewall::status(&program) == firewall::FirewallStatus::Blocked {
+                        if let Err(error) = firewall::allow(&id, &program) {
+                            eprintln!("addons: firewall for {id}: {error}");
+                        }
+                    }
+                });
+            }
+        }
         host.changed();
         Ok(manifest)
     })
     .await
+}
+
+/// Whether Windows lets direct connections reach a `remote-access` add-on.
+#[tauri::command]
+pub async fn addons_firewall_status(app: AppHandle, id: String) -> Result<firewall::FirewallStatus, String> {
+    check_id(&id)?;
+    blocking(move || {
+        let host = host(&app);
+        let program = remote_access_program(&host, &id)?;
+        Ok(firewall::status(&program))
+    })
+    .await
+}
+
+/// Asks Windows (UAC prompt) for the add-on's inbound UDP rule, then reports again.
+#[tauri::command]
+pub async fn addons_firewall_allow(app: AppHandle, id: String) -> Result<firewall::FirewallStatus, String> {
+    check_id(&id)?;
+    blocking(move || {
+        let host = host(&app);
+        let program = remote_access_program(&host, &id)?;
+        firewall::allow(&id, &program)?;
+        Ok(firewall::status(&program))
+    })
+    .await
+}
+
+/// Firewall rules are only for add-ons that declare `remote-access`.
+fn remote_access_program(host: &Arc<AddonHost>, id: &str) -> Result<PathBuf, String> {
+    let manifest = host.load_manifest(id)?;
+    if !manifest.capabilities.iter().any(|cap| cap == REMOTE_ACCESS) {
+        return Err("This add-on doesn't take direct connections.".into());
+    }
+    host.program_path(id)
 }
 
 #[tauri::command]

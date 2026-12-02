@@ -5,6 +5,7 @@ import type {
   Artist,
   ChannelArt,
   EnvInfo,
+  FirewallStatus,
   JobProgress,
   JobStarted,
   LibraryDoc,
@@ -70,6 +71,10 @@ export const api = {
   /** JSON call to a running add-on; `path` starts with /v1/. */
   addonsCall: <T = unknown>(id: string, method: string, path: string, body?: unknown) =>
     invoke<T>("addons_call", { id, method, path, body: body ?? null }),
+  /** Windows Firewall for a `remote-access` add-on: "allowed", "blocked" or "unknown". */
+  addonsFirewallStatus: (id: string) => invoke<FirewallStatus>("addons_firewall_status", { id }),
+  /** Asks Windows (UAC prompt) for the add-on's inbound rule; answers with the new status. */
+  addonsFirewallAllow: (id: string) => invoke<FirewallStatus>("addons_firewall_allow", { id }),
   saveLibrary: (items: LibraryItem[], playlists: Playlist[]) =>
     invoke<void>("save_library", { items, playlists }),
 };

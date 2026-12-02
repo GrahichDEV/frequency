@@ -4,7 +4,7 @@ import qrcode from "qrcode-generator";
 import { CheckIcon, CopyIcon, FolderIcon, PlusIcon, TrashIcon } from "./Icons";
 import type { Updater } from "../lib/useUpdater";
 import { api } from "../api";
-import type { PhoneStatus } from "../types";
+import type { FirewallStatus, PhoneStatus } from "../types";
 import { Switch } from "./Switch";
 import { AddonsSection } from "./AddonsSection";
 import { useAddons } from "../lib/addons";
@@ -570,6 +570,26 @@ function RemoteAccess() {
   const [pairing, setPairing] = useState<RemotePairing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [firewall, setFirewall] = useState<FirewallStatus>("unknown");
+  const [firewallBusy, setFirewallBusy] = useState(false);
+
+  // Installing the add-on asks Windows for the rule; check now and again a little later
+  // (the user may still be answering that prompt).
+  useEffect(() => {
+    if (!addonId) return;
+    let alive = true;
+    const check = () =>
+      api
+        .addonsFirewallStatus(addonId)
+        .then((status) => alive && setFirewall(status))
+        .catch(() => alive && setFirewall("unknown"));
+    void check();
+    const timer = window.setInterval(check, 15000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [addonId]);
 
   useEffect(() => {
     if (!addonId) {
@@ -609,6 +629,19 @@ function RemoteAccess() {
     }
   };
 
+  const allowFirewall = async () => {
+    if (firewallBusy) return;
+    setFirewallBusy(true);
+    setError(null);
+    try {
+      setFirewall(await api.addonsFirewallAllow(addonId));
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Windows Firewall didn't accept the rule.");
+    } finally {
+      setFirewallBusy(false);
+    }
+  };
+
   const phones = pairing?.phones ?? [];
   return (
     <div className="phone-share phone-remote">
@@ -633,9 +666,28 @@ function RemoteAccess() {
           >
             New pairing code
           </button>
+          {firewall === "blocked" ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void allowFirewall()}
+              disabled={firewallBusy}
+              title="Windows asks for permission once"
+            >
+              {firewallBusy ? "Waiting for Windows…" : "Allow in Windows Firewall"}
+            </button>
+          ) : null}
         </div>
         <ul className="phone-hints">
           <li>{pairing ? (pairing.online ? "Online and reachable." : "Getting online…") : "Asking the add-on…"}</li>
+          {firewall === "blocked" ? (
+            <li>
+              Windows Firewall blocks direct connections, so phones go through the slower relay. Allow
+              it once to connect directly.
+            </li>
+          ) : firewall === "allowed" ? (
+            <li>Windows Firewall lets phones connect directly.</li>
+          ) : null}
           {phones.map((phone) => (
             <li key={phone.id}>
               Phone {phone.id} connected,{" "}

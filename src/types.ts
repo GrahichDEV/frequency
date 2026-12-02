@@ -310,6 +310,9 @@ export interface PhoneSendUpdate {
   error?: string | null;
   playlist?: { name: string; done: number; total: number } | null;
 }
+/** Whether Windows lets direct connections reach a `remote-access` add-on. */
+export type FirewallStatus = "allowed" | "blocked" | "unknown";
+
 /** One field of an add-on's settings, as declared in its manifest. */
 export interface AddonSettingSpec {
   key: string;

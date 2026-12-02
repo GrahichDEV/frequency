@@ -271,6 +271,8 @@ pub fn run() {
             addons::addons_remove,
             addons::addons_set_settings,
             addons::addons_call,
+            addons::addons_firewall_status,
+            addons::addons_firewall_allow,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Frequency")
