@@ -967,23 +967,7 @@ function onMediaError(event) {
 video.muted = true;
 video.addEventListener("loadedmetadata", syncVideo);
 
-/**
- * When the screen goes off with "Now playing" open, Android pauses the (muted) picture
- * and can pause the sound with it. A pause the user didn't ask for, right after the page
- * was hidden, is undone. Later ones (a phone call, headphones out) are left alone.
- */
-let hiddenAt = 0;
-function resumeIfSystemPaused(event) {
-  const media = event.target;
-  if (media !== state.el || media.ended || state.intent !== "play") return;
-  if (document.visibilityState === "visible" || Date.now() - hiddenAt > 3000) return;
-  setTimeout(() => {
-    if (state.el === media && media.paused && state.intent === "play") media.play().catch(() => {});
-  }, 50);
-}
-
 for (const media of audios) {
-  media.addEventListener("pause", resumeIfSystemPaused);
   media.addEventListener("ended", (event) => {
     if (event.target !== state.el || state.queue.length === 0) return;
     state.failures = 0;
@@ -1168,13 +1152,8 @@ if ("mediaSession" in navigator) {
 // Coming back to the app (e.g. after the PC was asleep) refreshes the list.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
-    hiddenAt = Date.now();
     clearTimeout(send.timer);
     syncVideo();
-    // If the sound was already paused along with the picture, start it again.
-    if (state.el && state.el.paused && state.intent === "play" && !state.el.ended) {
-      state.el.play().catch(() => {});
-    }
     return;
   }
   const item = currentItem();
