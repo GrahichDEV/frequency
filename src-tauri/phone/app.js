@@ -886,12 +886,18 @@ function moveTo(target, playing) {
   if (item) updateMediaSession(item);
 }
 
-function start(index) {
+/**
+ * `reuse`: load the item into the element that just finished. Phones only let a hidden
+ * page start an element the user started or one that is already playing, so when a track
+ * ends on its own with the screen off, the next one has to go into the same element.
+ */
+function start(index, { reuse = false } = {}) {
   const item = state.byId.get(state.queue[index]);
   if (!item) return;
   state.index = index;
   state.intent = "play";
-  const next = elementFor(item);
+  const wanted = elementFor(item);
+  const next = reuse && audios.includes(state.el) && wanted !== video ? state.el : wanted;
   state.el = next;
   // Streamed items come through their add-on; everything else is a file.
   next.src = item.src || `/media/${item.id}`;
@@ -966,7 +972,11 @@ function onMediaError(event) {
 }
 
 for (const media of [...audios, video]) {
-  media.addEventListener("ended", (event) => event.target === state.el && next());
+  media.addEventListener("ended", (event) => {
+    if (event.target !== state.el || state.queue.length === 0) return;
+    state.failures = 0;
+    start((state.index + 1) % state.queue.length, { reuse: true });
+  });
   media.addEventListener("error", onMediaError);
   media.addEventListener("playing", (event) => {
     if (event.target === state.el) state.failures = 0;
