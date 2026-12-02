@@ -433,8 +433,9 @@ function PhoneSection() {
   const address = addresses.find((entry) => entry.ip === chosenIp) ?? addresses[0] ?? null;
   const url =
     status?.enabled && status.port && address
-      ? `http://${address.ip}:${status.port}/?k=${status.urlKey}`
+      ? `http://${address.host || address.ip}:${status.port}/?k=${status.urlKey}`
       : null;
+  const anywhere = address?.kind === "tailscale";
 
   const copy = async () => {
     if (!url) return;
@@ -499,17 +500,34 @@ function PhoneSection() {
                       className={`phone-address ${entry.ip === address?.ip ? "is-on" : ""}`}
                       onClick={() => setChosenIp(entry.ip)}
                     >
-                      <span>{entry.name || "Network"}</span>
-                      <code>{entry.ip}</code>
+                      <span>
+                        {entry.kind === "tailscale" ? "Anywhere · Tailscale" : entry.name || "Network"}
+                      </span>
+                      <code>{entry.kind === "tailscale" ? entry.host : entry.ip}</code>
                     </button>
                   ))}
                 </div>
               ) : null}
               <ul className="phone-hints">
-                <li>The phone has to be on the same Wi-Fi as this PC.</li>
-                <li>
-                  If Windows asks whether Frequency may use private networks, allow it (once).
-                </li>
+                {anywhere ? (
+                  <>
+                    <li>
+                      Works from anywhere: the phone needs the Tailscale app, signed in to the same
+                      tailnet as this PC.
+                    </li>
+                    <li>
+                      If the phone can't connect, allow Frequency in Windows Firewall for the network
+                      Tailscale uses (Windows may treat it as a public network).
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li>The phone has to be on the same Wi-Fi as this PC.</li>
+                    <li>
+                      If Windows asks whether Frequency may use private networks, allow it (once).
+                    </li>
+                  </>
+                )}
                 <li>Keep the PC on and Frequency running; the tray is enough.</li>
                 <li>The link is private. Don't share it; "New link" locks out every old one.</li>
               </ul>

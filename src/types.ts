@@ -128,7 +128,14 @@ export interface PhoneStatus {
   /** The port actually bound (47800 unless that was taken). */
   port: number | null;
   /** Private IPv4 addresses a phone on the same network can reach, likely one first. */
-  addresses: { ip: string; name: string }[];
+  addresses: {
+    ip: string;
+    name: string;
+    /** "lan": same Wi-Fi; "tailscale": from anywhere in the user's tailnet. */
+    kind: "lan" | "tailscale";
+    /** Host for the link: the IP, or the Tailscale MagicDNS name when known. */
+    host: string;
+  }[];
   /** Private key for `?k=` in the link. */
   urlKey: string;
 }

@@ -7,6 +7,7 @@
 //! code keeps working across restarts until the user asks for a new link.
 
 mod server;
+mod tailscale;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
@@ -37,6 +38,10 @@ struct Running {
 pub struct PhoneAddress {
     pub ip: String,
     pub name: String,
+    /// "lan" (same Wi-Fi) or "tailscale" (reachable from anywhere in the tailnet).
+    pub kind: &'static str,
+    /// What goes into the link: the IP, or the MagicDNS name for Tailscale when known.
+    pub host: String,
 }
 
 #[derive(Serialize)]
@@ -142,11 +147,30 @@ fn lan_addresses() -> Vec<PhoneAddress> {
             // 192.168.56.x is VirtualBox's host-only network: keep it, but last.
             let host_only = v4.octets()[..3] == [192, 168, 56];
             let rank = if host_only { 9 } else { rank * 2 + u8::from(v4.octets()[0] != 192) };
-            found.push((rank, PhoneAddress { ip: v4.to_string(), name }));
+            found.push((
+                rank,
+                PhoneAddress { ip: v4.to_string(), host: v4.to_string(), name, kind: "lan" },
+            ));
         }
     }
     found.sort_by_key(|(rank, _)| *rank);
     found.into_iter().map(|(_, address)| address).collect()
+}
+
+/// Wi-Fi/LAN addresses first, then the Tailscale address (works from anywhere).
+fn all_addresses() -> Vec<PhoneAddress> {
+    let mut list = lan_addresses();
+    if let Some(net) = tailscale::detect() {
+        if !list.iter().any(|a| a.ip == net.ip) {
+            list.push(PhoneAddress {
+                host: net.dns_name.clone().unwrap_or_else(|| net.ip.clone()),
+                ip: net.ip,
+                name: net.dns_name.unwrap_or(net.adapter),
+                kind: "tailscale",
+            });
+        }
+    }
+    list
 }
 
 fn status(app: &AppHandle, state: &PhoneState) -> Result<PhoneStatus, String> {
@@ -159,7 +183,7 @@ fn status(app: &AppHandle, state: &PhoneState) -> Result<PhoneStatus, String> {
     Ok(PhoneStatus {
         enabled: port.is_some(),
         port,
-        addresses: if port.is_some() { lan_addresses() } else { Vec::new() },
+        addresses: if port.is_some() { all_addresses() } else { Vec::new() },
         url_key,
     })
 }
