@@ -19,6 +19,12 @@ const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selec
 const view = $("#view");
 const audio = $("#audio");
 const video = $("#video");
+// A second audio element: the next track loads in one while the other still holds the
+// last one, so the phone's media controls never see an empty player and disappear.
+const audio2 = document.createElement("audio");
+audio2.preload = "metadata";
+audio.after(audio2);
+const audios = [audio, audio2];
 const npSection = $("#np");
 
 const state = {
@@ -828,7 +834,32 @@ function stopElement(media) {
  * just as well and keeps going, so while the page is hidden everything plays there.
  */
 function elementFor(item) {
-  return isVideo(item) && document.visibilityState === "visible" ? video : audio;
+  return isVideo(item) && document.visibilityState === "visible" ? video : freeAudio();
+}
+
+/** An audio element that isn't playing the current item. */
+function freeAudio() {
+  return state.el === audio ? audio2 : audio;
+}
+
+/**
+ * Lets go of an element the current item no longer plays in. It is paused now and
+ * emptied once the new one plays (or fails, or a few seconds pass), not before.
+ */
+function retire(old, next) {
+  old.pause();
+  const src = old.getAttribute("src");
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    next.removeEventListener("playing", finish);
+    next.removeEventListener("error", finish);
+    if (old !== state.el && old.getAttribute("src") === src) stopElement(old);
+  };
+  next.addEventListener("playing", finish);
+  next.addEventListener("error", finish);
+  setTimeout(finish, 8000);
 }
 
 /** Moves the current item to another element at the same position. */
@@ -838,8 +869,8 @@ function moveTo(target, playing) {
   if (!from || from === target || !src) return;
   const at = from.currentTime;
   state.el = target;
-  stopElement(from);
   target.src = src;
+  retire(from, target);
   const seek = () => {
     try {
       target.currentTime = at;
@@ -861,11 +892,12 @@ function start(index) {
   state.index = index;
   state.intent = "play";
   const next = elementFor(item);
-  const other = next === video ? audio : video;
-  if (other.getAttribute("src")) stopElement(other);
   state.el = next;
   // Streamed items come through their add-on; everything else is a file.
   next.src = item.src || `/media/${item.id}`;
+  for (const other of [...audios, video]) {
+    if (other !== next && other.getAttribute("src")) retire(other, next);
+  }
   next.play().catch(() => {
     // Autoplay refused (no gesture yet): the play button starts it.
     updateButtons();
@@ -933,7 +965,7 @@ function onMediaError(event) {
   next(true);
 }
 
-for (const media of [audio, video]) {
+for (const media of [...audios, video]) {
   media.addEventListener("ended", (event) => event.target === state.el && next());
   media.addEventListener("error", onMediaError);
   media.addEventListener("playing", (event) => {
@@ -1110,7 +1142,7 @@ if ("mediaSession" in navigator) {
 // the audio element (the visibilitychange below usually gets there first).
 video.addEventListener("pause", () => {
   if (state.el === video && document.visibilityState !== "visible" && state.intent === "play") {
-    moveTo(audio, true);
+    moveTo(freeAudio(), true);
   }
 });
 
@@ -1119,13 +1151,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
     clearTimeout(send.timer);
     // Keep playing with the screen off or in another app.
-    if (state.el === video) moveTo(audio, !video.paused);
+    if (state.el === video) moveTo(freeAudio(), !video.paused);
     return;
   }
   const item = currentItem();
   if (item && state.el) {
     // Back on screen: a video shows its picture again, from where the sound got to.
-    if (isVideo(item) && state.el === audio) moveTo(video, !audio.paused);
+    if (isVideo(item) && audios.includes(state.el)) moveTo(video, !state.el.paused);
     // Some browsers drop the lock-screen controls while the page was away.
     updateMediaSession(item);
     updateButtons();
