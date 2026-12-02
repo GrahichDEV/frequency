@@ -829,13 +829,11 @@ function stopElement(media) {
 }
 
 /**
- * Phones pause a <video> as soon as the page is hidden (screen off, another app), and
- * the lock-screen controls go with it. The <audio> element plays a video file's sound
- * just as well and keeps going, so while the page is hidden everything plays there.
+ * The sound always comes from an <audio> element, also for videos: phones pause a
+ * <video> when the page is hidden (screen off, another app), and an audio element that
+ * is already playing keeps going and keeps the lock-screen controls. The <video> only
+ * shows the picture, muted and kept in step (see syncVideo), while "Now playing" is open.
  */
-function elementFor(item) {
-  return isVideo(item) && document.visibilityState === "visible" ? video : freeAudio();
-}
 
 /** An audio element that isn't playing the current item. */
 function freeAudio() {
@@ -844,7 +842,8 @@ function freeAudio() {
 
 /**
  * Lets go of an element the current item no longer plays in. It is paused now and
- * emptied once the new one plays (or fails, or a few seconds pass), not before.
+ * emptied once the new one plays (or fails, or a few seconds pass), not before, so the
+ * phone's media controls never see an empty player.
  */
 function retire(old, next) {
   old.pause();
@@ -862,30 +861,6 @@ function retire(old, next) {
   setTimeout(finish, 8000);
 }
 
-/** Moves the current item to another element at the same position. */
-function moveTo(target, playing) {
-  const from = state.el;
-  const src = from && from.getAttribute("src");
-  if (!from || from === target || !src) return;
-  const at = from.currentTime;
-  state.el = target;
-  target.src = src;
-  retire(from, target);
-  const seek = () => {
-    try {
-      target.currentTime = at;
-    } catch {
-      // Not seekable yet; starts from the top.
-    }
-  };
-  if (target.readyState >= 1) seek();
-  else target.addEventListener("loadedmetadata", seek, { once: true });
-  if (playing) target.play().catch(() => updateButtons());
-  updateButtons();
-  const item = currentItem();
-  if (item) updateMediaSession(item);
-}
-
 /**
  * `reuse`: load the item into the element that just finished. Phones only let a hidden
  * page start an element the user started or one that is already playing, so when a track
@@ -896,12 +871,11 @@ function start(index, { reuse = false } = {}) {
   if (!item) return;
   state.index = index;
   state.intent = "play";
-  const wanted = elementFor(item);
-  const next = reuse && audios.includes(state.el) && wanted !== video ? state.el : wanted;
+  const next = reuse && state.el ? state.el : freeAudio();
   state.el = next;
   // Streamed items come through their add-on; everything else is a file.
   next.src = item.src || `/media/${item.id}`;
-  for (const other of [...audios, video]) {
+  for (const other of audios) {
     if (other !== next && other.getAttribute("src")) retire(other, next);
   }
   next.play().catch(() => {
@@ -910,6 +884,25 @@ function start(index, { reuse = false } = {}) {
   });
   updateNowPlaying(item);
   markCurrentRows();
+  syncVideo();
+}
+
+/** Shows the picture of the current video, in step with its sound, when it can be seen. */
+function syncVideo() {
+  const item = currentItem();
+  const sound = state.el;
+  const show =
+    item && sound && isVideo(item) && !npSection.hidden && document.visibilityState === "visible";
+  if (!show) {
+    if (video.getAttribute("src")) stopElement(video);
+    return;
+  }
+  if (video.getAttribute("src") !== sound.getAttribute("src")) video.src = sound.getAttribute("src");
+  if (video.readyState >= 1 && Math.abs(video.currentTime - sound.currentTime) > 0.35) {
+    video.currentTime = sound.currentTime;
+  }
+  if (sound.paused || sound.readyState < 3) video.pause();
+  else if (video.paused) video.play().catch(() => {});
 }
 
 /** Never stops: after the last item the queue starts over. */
@@ -971,7 +964,10 @@ function onMediaError(event) {
   next(true);
 }
 
-for (const media of [...audios, video]) {
+video.muted = true;
+video.addEventListener("loadedmetadata", syncVideo);
+
+for (const media of audios) {
   media.addEventListener("ended", (event) => {
     if (event.target !== state.el || state.queue.length === 0) return;
     state.failures = 0;
@@ -985,6 +981,9 @@ for (const media of [...audios, video]) {
     media.addEventListener(type, (event) => event.target === state.el && updateButtons());
   }
   media.addEventListener("timeupdate", (event) => event.target === state.el && updateProgress());
+  for (const type of ["play", "pause", "playing", "waiting", "seeked", "timeupdate"]) {
+    media.addEventListener(type, (event) => event.target === state.el && syncVideo());
+  }
   media.addEventListener("durationchange", (event) => event.target === state.el && updateProgress(true));
   media.addEventListener("loadedmetadata", (event) => event.target === state.el && updateProgress(true));
 }
@@ -1085,6 +1084,7 @@ function openNowPlaying() {
   npSection.hidden = false;
   document.body.classList.add("np-open");
   if (history.state?.np !== true) history.pushState({ np: true }, "");
+  syncVideo();
 }
 
 function closeNowPlaying(fromHistory = false) {
@@ -1092,6 +1092,7 @@ function closeNowPlaying(fromHistory = false) {
   npSection.hidden = true;
   document.body.classList.remove("np-open");
   if (!fromHistory && history.state?.np === true) history.back();
+  syncVideo();
 }
 
 $("#mini-open").addEventListener("click", openNowPlaying);
@@ -1148,26 +1149,17 @@ if ("mediaSession" in navigator) {
   }
 }
 
-// The browser paused the video because the page went away, not the user: carry on in
-// the audio element (the visibilitychange below usually gets there first).
-video.addEventListener("pause", () => {
-  if (state.el === video && document.visibilityState !== "visible" && state.intent === "play") {
-    moveTo(freeAudio(), true);
-  }
-});
-
 // Coming back to the app (e.g. after the PC was asleep) refreshes the list.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
     clearTimeout(send.timer);
-    // Keep playing with the screen off or in another app.
-    if (state.el === video) moveTo(freeAudio(), !video.paused);
+    syncVideo();
     return;
   }
   const item = currentItem();
   if (item && state.el) {
     // Back on screen: a video shows its picture again, from where the sound got to.
-    if (isVideo(item) && audios.includes(state.el)) moveTo(video, !state.el.paused);
+    syncVideo();
     // Some browsers drop the lock-screen controls while the page was away.
     updateMediaSession(item);
     updateButtons();
