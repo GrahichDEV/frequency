@@ -15,7 +15,7 @@ pub const MANIFEST_VERSION: u64 = 1;
 /// Add-on protocol versions this build speaks (see docs/addons.md).
 pub const API_VERSIONS: &[u64] = &[1];
 /// Capabilities this build knows. Others are ignored with a warning.
-pub const KNOWN_CAPABILITIES: &[&str] = &["example", "link-player"];
+pub const KNOWN_CAPABILITIES: &[&str] = &["example", "link-player", "remote-access"];
 /// The `entry` key for the platform this build runs on.
 pub const PLATFORM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
     "windows-x86_64"

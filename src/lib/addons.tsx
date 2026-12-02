@@ -4,7 +4,7 @@ import type { AddonInfo } from "../types";
 import { useTauriEvent } from "./useTauriEvent";
 
 /** Capabilities this build knows (mirrors KNOWN_CAPABILITIES in addons/manifest.rs). */
-export type AddonCapability = "example" | "link-player";
+export type AddonCapability = "example" | "link-player" | "remote-access";
 
 interface AddonsContextValue {
   /** Every installed add-on, enabled or not. */

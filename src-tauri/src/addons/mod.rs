@@ -42,6 +42,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// stderr lines kept per add-on for the Settings page.
 const LOG_LINES: usize = 40;
 const EVENT: &str = "addons://changed";
+/// Add-ons with this capability are told where the phone server is (see `phone_changed`).
+pub const REMOTE_ACCESS: &str = "remote-access";
+/// The route that tells them; Frequency's own, like `/v1/settings`.
+const PHONE_ROUTE: &str = "/v1/remote/phone";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Status {
@@ -435,11 +439,31 @@ impl AddonHost {
             }
         }
         self.changed();
+        if manifest.capabilities.iter().any(|cap| cap == REMOTE_ACCESS) {
+            self.tell_phone_server(id);
+        }
 
         let host = self.clone();
         let id = id.to_string();
         std::thread::spawn(move || host.watch(&id, generation, child));
         Ok(())
+    }
+
+    /// `POST /v1/remote/phone` with the phone server's loopback URL and key, or nulls
+    /// while it is off. Failures land in the add-on's log; the next change retries.
+    fn tell_phone_server(&self, id: &str) {
+        let Some(target) = self.target(id) else { return };
+        let body = match crate::phone::local_access(&self.app) {
+            Some((url, key)) => serde_json::json!({ "url": url, "key": key }),
+            None => serde_json::json!({ "url": null, "key": null }),
+        };
+        if let Err(error) = proxy::call_json(&target, "POST", PHONE_ROUTE, Some(&body), Duration::from_secs(5)) {
+            if let Ok(procs) = self.procs.lock() {
+                if let Some(proc) = procs.get(id) {
+                    push_log(&proc.log, format!("[frequency] could not pass on the phone server: {error}"));
+                }
+            }
+        }
     }
 
     /// Waits for the process to exit and applies the restart policy.
@@ -734,6 +758,19 @@ pub fn running_with_capability(app: &AppHandle, capability: &str) -> Vec<String>
     running
 }
 
+/// The phone server was switched on or off, or got a new key: running add-ons with
+/// `remote-access` hear about it (in the background; they are local HTTP calls).
+pub fn phone_changed(app: &AppHandle) {
+    let Some(host) = app.try_state::<Arc<AddonHost>>() else { return };
+    let host = host.inner().clone();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for id in running_with_capability(&app, REMOTE_ACCESS) {
+            host.tell_phone_server(&id);
+        }
+    });
+}
+
 /// A JSON `GET` to a running add-on from Rust code (same rules as `addons_call`).
 pub fn get_json(app: &AppHandle, id: &str, path: &str, timeout: Duration) -> Result<Value, String> {
     if !manifest::valid_id(id) || !proxy::valid_api_path(path) {
@@ -966,7 +1003,7 @@ pub async fn addons_call(
         return Err("Add-on paths start with /v1/ and stay below it.".into());
     }
     let route = path.split('?').next().unwrap_or("");
-    if route == "/v1/shutdown" || route == "/v1/settings" {
+    if route == "/v1/shutdown" || route == "/v1/settings" || route == PHONE_ROUTE {
         return Err("Use the add-on switch and settings for that.".into());
     }
     blocking(move || {

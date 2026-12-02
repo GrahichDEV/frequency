@@ -12,6 +12,8 @@ import { Switch } from "./Switch";
 const CAPABILITY_WORDS: Record<string, string> = {
   example: "Shows an example message here in Settings.",
   "link-player": "Plays links you paste without saving files. They show up in your library with a cloud.",
+  "remote-access":
+    "Lets the Frequency phone app reach your library from anywhere. Gets the address and key of Listen on your phone.",
 };
 
 const TRUST_WARNING =

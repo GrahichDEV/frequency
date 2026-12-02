@@ -7,6 +7,7 @@ import { api } from "../api";
 import type { PhoneStatus } from "../types";
 import { Switch } from "./Switch";
 import { AddonsSection } from "./AddonsSection";
+import { useAddons } from "../lib/addons";
 
 interface Props {
   /** First run shows a two-step welcome instead of the settings page. */
@@ -365,7 +366,7 @@ export function SettingsView({
 }
 
 /** QR code as crisp SVG modules on a white tile with the standard 4-module quiet zone. */
-function QrCode({ text }: { text: string }) {
+function QrCode({ text, label = "QR code for the phone link" }: { text: string; label?: string }) {
   const { size, path } = useMemo(() => {
     const qr = qrcode(0, "M");
     qr.addData(text);
@@ -385,7 +386,7 @@ function QrCode({ text }: { text: string }) {
       viewBox={`0 0 ${size} ${size}`}
       shapeRendering="crispEdges"
       role="img"
-      aria-label="QR code for the phone link"
+      aria-label={label}
     >
       <rect width={size} height={size} fill="#fff" />
       <path d={path} fill="#000" />
@@ -541,8 +542,112 @@ function PhoneSection() {
         )
       ) : null}
 
+      {status?.enabled ? <RemoteAccess /> : null}
+
       {error ? <p className="acct-status is-error">{error}</p> : null}
     </section>
+  );
+}
+
+/** What a `remote-access` add-on reports on `GET /v1/remote/pairing`. */
+interface RemotePairing {
+  uri: string;
+  name: string;
+  online: boolean;
+  phoneServer: boolean;
+  phones: { id: string; client: string; path: "direct" | "relay" | "none"; rttMs: number | null }[];
+}
+
+/**
+ * "Phone app (anywhere)": the pairing code of a running `remote-access` add-on.
+ * The add-on reaches the phone server itself (Frequency tells it where), so this
+ * only shows its QR code, who is connected and how.
+ */
+function RemoteAccess() {
+  const { withCapability } = useAddons();
+  const addon = withCapability("remote-access")[0] ?? null;
+  const addonId = addon?.id ?? null;
+  const [pairing, setPairing] = useState<RemotePairing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!addonId) {
+      setPairing(null);
+      return;
+    }
+    let alive = true;
+    const load = () =>
+      api
+        .addonsCall<RemotePairing>(addonId, "GET", "/v1/remote/pairing")
+        .then((answer) => {
+          if (!alive) return;
+          setPairing(answer);
+          setError(null);
+        })
+        .catch((reason) => alive && setError(typeof reason === "string" ? reason : "The add-on didn't answer."));
+    void load();
+    // Connected phones and their path change on their own.
+    const timer = window.setInterval(load, 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [addonId]);
+
+  if (!addonId) return null;
+
+  const renew = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setPairing(await api.addonsCall<RemotePairing>(addonId, "POST", "/v1/remote/pairing/renew"));
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const phones = pairing?.phones ?? [];
+  return (
+    <div className="phone-share phone-remote">
+      <div className="phone-qr-tile">
+        {pairing ? <QrCode text={pairing.uri} label="QR code for the Frequency phone app" /> : <div className="phone-qr" />}
+      </div>
+      <div className="phone-side">
+        <div className="set-folder-text">
+          <span className="set-label">Phone app (anywhere)</span>
+          <span className="phone-remote-line">
+            Scan this in the Frequency app on your phone. It reaches this PC over mobile data too,
+            directly when possible and through an encrypted relay otherwise.
+          </span>
+        </div>
+        <div className="phone-buttons">
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={() => void renew()}
+            disabled={busy || !pairing}
+            title="Paired phones have to scan the new code"
+          >
+            New pairing code
+          </button>
+        </div>
+        <ul className="phone-hints">
+          <li>{pairing ? (pairing.online ? "Online and reachable." : "Getting online…") : "Asking the add-on…"}</li>
+          {phones.map((phone) => (
+            <li key={phone.id}>
+              Phone {phone.id} connected,{" "}
+              {phone.path === "direct" ? "directly" : phone.path === "relay" ? "through a relay" : "connecting"}
+              {phone.rttMs != null ? ` (${phone.rttMs} ms)` : ""}.
+            </li>
+          ))}
+          <li>The code is private like the link: anyone with it can play your library.</li>
+        </ul>
+        {error ? <p className="acct-status is-error">{error}</p> : null}
+      </div>
+    </div>
   );
 }
 

@@ -12,6 +12,7 @@ This document is the reference for add-on authors and for anyone reviewing how a
 - [Protocol v1](#protocol-v1)
 - [Capabilities](#capabilities)
   - [link-player](#link-player)
+  - [remote-access](#remote-access)
 - [How Frequency reaches an add-on](#how-frequency-reaches-an-add-on)
 - [Security model](#security-model)
 - [Building and packing the example](#building-and-packing-the-example)
@@ -23,7 +24,7 @@ This document is the reference for add-on authors and for anyone reviewing how a
 | --- | --- |
 | **Add-on** | A program plus a `manifest.json`, packed as a `.zip`. Written in any language. |
 | **Host** | The part of Frequency that installs, starts, watches and stops add-ons (`src-tauri/src/addons/`). |
-| **Capability** | A named feature an add-on offers (`example`, `link-player`). The UI looks for capabilities, never for particular add-ons. |
+| **Capability** | A named feature an add-on offers (`example`, `link-player`, `remote-access`). The UI looks for capabilities, never for particular add-ons. |
 | **Protocol** | The HTTP API between Frequency and an add-on. Versioned by the manifest's `api` field; this document describes version **1**. |
 
 An add-on owns no UI of its own inside Frequency. It offers capabilities; Frequency decides how to present them. Settings are declared in the manifest and rendered by Frequency.
@@ -180,6 +181,7 @@ Each capability defines its own routes under `/v1/` (see below). Frequency's UI 
 | --- | --- | --- |
 | `example` | stable | `GET /v1/hello` → `{"message": "<text>"}`. Settings shows the message on the add-on's card while it runs. For testing and as a template. |
 | `link-player` | stable | Plays links without saving files: the add-on keeps a list of links and serves their audio by byte range. See [link-player](#link-player) below. |
+| `remote-access` | experimental | Brings the phone server to phones outside the home network (a tunnel, a peer-to-peer link…). Frequency tells the add-on where the phone server is and its key. See [remote-access](#remote-access) below. |
 
 Unknown capability names are ignored with a warning, so an add-on can declare a capability a newer Frequency introduces and still install on an older one.
 
@@ -240,6 +242,30 @@ An add-on with this capability lets Frequency play links without saving them. Th
 
 In the frontend, `useAddons()` (`src/lib/addons.tsx`) exposes the installed add-ons, the running ones, `hasCapability(cap)` and `withCapability(cap)`, and `addonUrl(id, path)` builds the proxied media URL.
 
+### remote-access
+
+An add-on with this capability makes "Listen on your phone" reachable from outside the home network, for example over a peer-to-peer connection to a phone app. It does that by forwarding requests to the phone server on this PC, so it needs the server's address and key. Frequency hands those over only to add-ons that declare this capability; nothing changes for others.
+
+**Where the phone server is.** Frequency calls
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/remote/phone` | `{"url": "http://127.0.0.1:47800", "key": "<phone key>"}`, or `{"url": null, "key": null}` while the phone server is off | `{"ok": true}` |
+
+- right after the add-on reports ready (so an add-on that starts before the phone server, or while it is off, gets nulls first),
+- whenever the user turns "Listen on your phone" on or off, and when **New link** replaces the key.
+
+The URL is always the loopback address. The add-on sends requests there with the key as the cookie `frequency_key=<key>` (the same cookie a phone browser gets after `/?k=`), and should only forward the routes it needs (`/api/library`, `/media/<id>`, `/art/<id>`, `/api/send`, …), never a `?k=` from outside. A failed call is noted in the add-on's log; the next change sends the current state again. `addons_call` refuses this route: only Frequency itself sends it. The key is the same one the QR code carries; an add-on must not show it, log it or send it anywhere else.
+
+**Pairing code.** If the add-on answers `GET /v1/remote/pairing` with
+
+```json
+{ "uri": "frequency-remote://pair?…", "name": "Frequency on DESKTOP-1", "online": true, "phoneServer": true,
+  "phones": [ { "id": "a1b2c3d4e5", "client": "Frequency Android 0.1.0", "path": "direct", "rttMs": 42 } ] }
+```
+
+Settings › Listen on your phone shows `uri` as a second QR code, *Phone app (anywhere)*, while the phone server is on, refreshed every few seconds with the connected phones and whether each one is connected directly or through a relay (`path`: `direct`, `relay` or `none`). `POST /v1/remote/pairing/renew` (same answer) is the card's **New pairing code** button: the add-on replaces its pairing secret, so paired phones have to scan again. What the code contains and how phones prove it is up to the add-on.
+
 ## How Frequency reaches an add-on
 
 ```
@@ -260,6 +286,7 @@ phone  GET /addon/<id>/v1/…  (phone key)   ─▶ phone server ─────
 - **No path escapes.** Manifest entry paths, package entries and proxied paths are validated; the UI can only reach routes under `/v1/`.
 - **Job object.** On Windows every add-on process is placed in a job object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. If Frequency exits in any way, including a crash or being ended in Task Manager, Windows ends the add-ons and every process they started. (A process an add-on starts in the first instant after it was spawned, before it was added to the job, could escape; add-ons should not start helpers before printing their ready line.)
 - **Crash loops are capped** by the restart policy above.
+- **The phone key goes only to `remote-access` add-ons**, on `127.0.0.1`, through `POST /v1/remote/phone`. Installing such an add-on means trusting it with the library the phone server exposes; the capability is named on the install sheet.
 
 ## Building and packing the example
 

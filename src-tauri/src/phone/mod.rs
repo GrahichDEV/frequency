@@ -219,6 +219,15 @@ fn stop(state: &PhoneState) {
     }
 }
 
+/// The phone server as seen from this PC (`http://127.0.0.1:<port>`) and its key,
+/// while it runs. Only for add-ons with the `remote-access` capability.
+pub fn local_access(app: &AppHandle) -> Option<(String, String)> {
+    let state = app.try_state::<PhoneState>()?;
+    let port = state.running.lock().ok()?.as_ref()?.port;
+    let key = ensure_key(app, &state).ok()?;
+    Some((format!("http://127.0.0.1:{port}"), key))
+}
+
 /// Starts the server at launch when the user left it on.
 pub fn restore(app: &AppHandle) {
     if crate::commands::read_settings(app).phone_enabled {
@@ -226,6 +235,7 @@ pub fn restore(app: &AppHandle) {
         if let Err(error) = start(app, &state) {
             eprintln!("phone: {error}");
         }
+        crate::addons::phone_changed(app);
     }
 }
 
@@ -245,6 +255,7 @@ pub fn phone_set_enabled(
     } else {
         stop(&state);
     }
+    crate::addons::phone_changed(&app);
     let mut settings = crate::commands::read_settings(&app);
     if settings.phone_enabled != enabled {
         settings.phone_enabled = enabled;
@@ -261,6 +272,7 @@ pub fn phone_new_key(app: AppHandle, state: State<'_, PhoneState>) -> Result<Pho
     if let Ok(mut slot) = state.key.write() {
         *slot = key;
     }
+    crate::addons::phone_changed(&app);
     status(&app, &state)
 }
 
