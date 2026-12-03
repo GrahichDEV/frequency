@@ -17,4 +17,5 @@ It must end with `RUN OK` and exit code `0`. Don't install test add-ons into a F
 ## Changing Frequency itself
 
 - Checks before a pull request: `npm run build`, and `cargo check` in `src-tauri`. Add-on host tests: `cargo test --lib addons` in `src-tauri`.
+- "Phone app (anywhere)" (`src-tauri/src/phone/remote/`): `pairing.rs`, `wire.rs` and the `ALPN` / server constants are copies of `frequency-remote-core`, which the Android app is built from. Keep them byte-for-byte compatible; a change there breaks phones already in use.
 - When you change the add-on rules in `src-tauri/src/addons/manifest.rs` or `package.rs`, update `scripts/check-addon.mjs` (it mirrors them) and the three add-on documents.

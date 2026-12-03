@@ -24,11 +24,12 @@ Built with [Tauri 2](https://tauri.app), React and Rust · Windows 10/11 · MIT 
 - **Music that never stops.** When a track ends the next one starts; a playlist starts over from the top.
 - **Mini player.** Close or minimize the window and a small player stays on the desktop: play/pause, stop, next, volume, and a little video screen for videos. Drag it anywhere.
 - **Listen on your phone.** Turn it on in Settings, scan the QR code, and your phone gets a player for the whole library over your Wi-Fi: playlists, lock-screen controls, videos, and it never stops between tracks. No app, no account, nothing leaves your network.
+- **Phone app, from anywhere.** With the Frequency app for Android, your phone reaches the library over mobile data too: scan one pairing code, and it connects straight to your PC, end-to-end encrypted, with no port forwarding or account. Built in since 0.7.0.
 - **Send links from your phone.** Paste a link on the phone's **Add** tab and choose **Save** (the PC downloads it, playlists included) or **Stream** (the PC adds it for streaming, with a link-player add-on). The PC handles it exactly like a link pasted into its search box, and the phone shows the progress.
 - **Right-click everything.** Play next, add to playlist, save again as MP3/MP4, show in folder, copy link and more.
 - **Discord status (optional).** "Listening to Frequency" with title, artwork and time on your Discord profile.
 - **Portable library.** Everything lives in one folder with a small `library.json` next to the files. Copy the folder to another PC and your library comes back as it was. Other folders (NAS, other drives) can be added as sources.
-- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check (plus your own phone, if you turn that on, and whatever add-ons you install do).
+- **Private by design.** No account, no telemetry, no ads. The only network traffic is to the sites you save from, GitHub to fetch yt-dlp, and the update check (plus your own phone, if you turn that on, the relay and lookup servers of "Phone app (anywhere)" if you turn that on, and whatever add-ons you install do).
 
 | Video plays in the window | Mini player on the desktop |
 | --- | --- |
@@ -47,9 +48,21 @@ Settings → **Listen on your phone** → turn on "Stream your library to device
 - The phone has to be on the **same Wi-Fi** as the PC, and the PC on with Frequency running (the tray is enough).
 - The first time, Windows may ask whether Frequency may communicate on **private networks**. Allow it, or phones can't connect.
 - The link contains a **private key**. Anyone with it on your network can play your library, so don't share it. **New link** makes a fresh one and locks out every phone that used the old one.
-- It works only inside your network, over plain HTTP on port 47800 (or a free one if that's taken). Listening from outside your home, through [Tailscale](https://tailscale.com), is planned.
+- It works only inside your network, over plain HTTP on port 47800 (or a free one if that's taken). From outside your home, use **Phone app (anywhere)** below, or [Tailscale](https://tailscale.com) (its address shows up as a choice next to the Wi-Fi one).
 - Lock-screen and notification controls work through the browser's Media Session API. iOS may pause videos when the screen locks; audio keeps playing.
 - **Send links from your phone:** the **Add** tab takes a link and sends it to the PC. **Save** downloads it there (MP4 or MP3, in the quality you pick; a playlist link saves the whole playlist in its order and makes a matching playlist), **Stream** adds it to the library for streaming (only offered while a link-player add-on runs). Both start from what the PC's title bar has selected, run through the same queue as links pasted on the PC (three downloads at a time), and the list below the form shows each link's progress. New items show up in the phone's library when they're ready. The browser can't read the clipboard over plain HTTP, so paste into the field with a long press.
+
+### Phone app (anywhere)
+
+Settings → **Listen on your phone** → turn on **Phone app (anywhere)**. Frequency shows a pairing code; scan it in the Frequency app for Android. From then on the phone reaches your library wherever it is, on Wi-Fi or mobile data, as long as the PC is on with Frequency running (the tray is enough). It doesn't need "Stream your library to devices on your Wi-Fi": nothing extra listens on your network.
+
+- **How it connects.** Phone and PC use [iroh](https://github.com/n0-computer/iroh): an encrypted QUIC connection straight between the two (UDP hole punching) whenever the networks allow it, and a relay when they don't. Settings shows each connected phone and whether it is connected **directly** or **through the relay**, with its round trip.
+- **Our servers.** The relay is `relay.lagano.dev`, and devices look each other up on `dns.lagano.dev` (pkarr), both run by the Frequency developer. The PC publishes its current addresses there under its public key so the phone can find it; the relay carries traffic only when a direct path can't be made.
+- **Privacy.** Everything between phone and PC is end-to-end encrypted with TLS 1.3, also through the relay. The relay and lookup servers never see your library, titles or files; they see IP addresses, public keys, timing and the amount of traffic.
+- **Pairing.** The code holds this PC's public key and a random 32-byte secret. The phone proves it knows the secret on every connection (HMAC bound to both devices' keys), so the secret itself never crosses the network. A phone without a valid proof is disconnected, and more than 20 wrong proofs a minute turn further attempts away. **New pairing code** replaces the secret; every paired phone has to scan again.
+- **What a phone can do.** The same as the phone page on your Wi-Fi: list the library, play and seek media and artwork, and send links. Nothing else on the PC is reachable.
+- **Windows Firewall.** Direct connections arrive as UDP, which Windows drops for programs without a rule. The first time you turn the feature on, Frequency asks Windows once (an administrator prompt) for an inbound UDP rule for Frequency itself, named *Frequency phone app*. Say no and phones still connect, through the slower relay; the card then offers **Allow in Windows Firewall**.
+- **From the add-on.** Until 0.7.0 this was the *Remote access* add-on. Frequency takes over its pairing on the first start (phones paired with the add-on keep working, no new scan), turns the add-on off and says so once in Settings. Its files stay until you remove it under Add-ons.
 
 ## Add-ons
 
@@ -145,6 +158,7 @@ React UI (src/)                         Rust core (src-tauri/src/)
                                         mini.rs       when the mini player shows, where it sits
                                         discord.rs    Discord Rich Presence over local IPC
                                         phone/        "Listen on your phone": LAN web server (axum)
+                                        phone/remote/ "Phone app (anywhere)": iroh endpoint, pairing
                                         addons/       add-on packages, processes and the addon:// proxy
                                           │
 Phone browser (page in src-tauri/phone/)  │  HTTP on your Wi-Fi: /api/library,
@@ -153,6 +167,8 @@ Phone browser (page in src-tauri/phone/)  │  HTTP on your Wi-Fi: /api/library,
 ```
 
 The phone player is a plain HTML/CSS/JS page embedded in the binary. It asks for the library as JSON and streams files by opaque id; the server never accepts a path from the phone and only serves files that are in the library. A key from the QR code becomes an HttpOnly cookie on the first visit; everything else answers 401 without it. A link sent from the phone (`POST /api/send`: http/https only, at most 2000 characters, 30 per minute) is handed to the main window as a `phone://send` event; the window runs it through the title bar's own code (queue, playlists, add-on calls) and reports progress back with `phone_send_update`, which the phone reads from `/api/sends`.
+
+"Phone app (anywhere)" (`phone/remote/`) answers the same routes for the Android app without a TCP listener: each request arrives as one QUIC stream over iroh (directly or through `relay.lagano.dev`), is checked against a short allowlist (`/api/library`, `/api/capabilities`, `/api/sends`, `/api/send`, `/media/<id>`, `/art/<id>`, `/addon/<id>/…`) and then runs through the phone server's own router in-process, with the phone key added as its cookie. The wire format and pairing link are shared with the phone app and must stay compatible.
 
 Media plays straight from disk through Tauri's asset protocol (HTTP range requests, so seeking never loads the whole file). The mini player is a second, transparent always-on-top window that mirrors the main player over Tauri events; audio always comes from the main window.
 

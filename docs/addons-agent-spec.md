@@ -302,10 +302,12 @@ Frequency stores items in playlists as `addon:<add-on id>:<item id>`. The phone 
 
 #### `remote-access` (since 0.6.0, experimental)
 
+Since 0.7.0 Frequency has this built in for its own phone app (*Phone app (anywhere)*, `src-tauri/src/phone/remote/`). Use the capability only for an alternative way in (another tunnel, VPN or relay). Do NOT use the id `remote`: that is the retired first-party add-on, which 0.7.0+ never starts. While the built-in feature is on, Settings shows its pairing code instead of the add-on's, plus a note that the add-on runs too; the add-on itself keeps running and receiving `POST /v1/remote/phone`.
+
 | Route | Called by | Request | Success |
 | --- | --- | --- | --- |
 | `POST /v1/remote/phone` | Host only: after the ready line; when "Listen on your phone" is turned on or off; on a new phone key | `{"url": "http://127.0.0.1:<port>", "key": "<phone key>"}` or `{"url": null, "key": null}` | `200 {"ok": true}` |
-| `GET /v1/remote/pairing` | Settings, every 4 s while "Listen on your phone" is on and the Settings page is open | none | `200 Pairing` (optional route; without it the card shows the error) |
+| `GET /v1/remote/pairing` | Settings, every 4 s while "Listen on your phone" is on, the built-in "Phone app (anywhere)" is off and the Settings page is open | none | `200 Pairing` (optional route; without it the card shows the error) |
 | `POST /v1/remote/pairing/renew` | The *New pairing code* button | none | `200 Pairing` with a new secret |
 
 Pairing object: `{"uri": string, "name": string, "online": boolean, "phoneServer": boolean, "phones": [{"id": string, "client": string, "path": "direct"|"relay"|"none", "rttMs": number|null}]}`. `uri` is drawn as a QR code.
@@ -783,5 +785,6 @@ file and line, then run `node scripts/check-addon.mjs <zip> --run` and report.
 | before 0.5.0 | None |
 | 0.5.0 | Add-ons, protocol 1, manifest 1; capabilities `example`, `link-player` |
 | 0.6.0 | `remote-access`; phone "Stream" sends links through `POST /v1/link/items` (nothing new to implement) |
+| 0.7.0 | Built-in "Phone app (anywhere)"; `remote-access` stays for alternatives; the add-on id `remote` is never started (nothing new to implement) |
 
 `manifest` and `api` change only for breaking changes. Within protocol 1, Frequency may add optional manifest fields, environment variables, capabilities and routes; add-ons MUST ignore what they don't know.

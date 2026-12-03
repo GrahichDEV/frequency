@@ -187,7 +187,7 @@ Each capability defines its own routes under `/v1/` (see below). Frequency's UI 
 | --- | --- | --- | --- |
 | `example` | 0.5.0 | stable | `GET /v1/hello` → `{"message": "<text>"}`. Settings shows the message on the add-on's card while it runs. For testing and as a template. |
 | `link-player` | 0.5.0 | stable | Plays links without saving files: the add-on keeps a list of links and serves their audio by byte range. See [link-player](#link-player) below. |
-| `remote-access` | 0.6.0 | experimental | Brings the phone server to phones outside the home network (a tunnel, a peer-to-peer link…). Frequency tells the add-on where the phone server is and its key. See [remote-access](#remote-access) below. |
+| `remote-access` | 0.6.0 | experimental | Brings the phone server to phones outside the home network another way (a tunnel, a VPN, another relay…). Frequency tells the add-on where the phone server is and its key. Frequency's own *Phone app (anywhere)* (0.7.0) covers the common case; see [remote-access](#remote-access) below. |
 
 Unknown capability names are ignored with a warning, so an add-on can declare a capability a newer Frequency introduces and still install on an older one.
 
@@ -250,7 +250,9 @@ In the frontend, `useAddons()` (`src/lib/addons.tsx`) exposes the installed add-
 
 ### remote-access
 
-An add-on with this capability makes "Listen on your phone" reachable from outside the home network, for example over a peer-to-peer connection to a phone app. It does that by forwarding requests to the phone server on this PC, so it needs the server's address and key. Frequency hands those over only to add-ons that declare this capability; nothing changes for others.
+**Frequency has its own remote access since 0.7.0.** Settings › Listen on your phone › *Phone app (anywhere)* connects the Frequency phone app peer to peer (iroh, with the relay `relay.lagano.dev`); see the README. This capability is for **alternatives**: another tunnel, a VPN, a different relay or phone app. The first-party *Remote access* add-on (id `remote`) that this feature grew out of is switched off and never started by 0.7.0 and later. If the built-in feature and a `remote-access` add-on are both on, both run (they are separate ways in), but Settings shows only the built-in pairing code, with a note that the add-on is running too.
+
+An add-on with this capability makes "Listen on your phone" reachable from outside the home network, for example over a tunnel to a phone app. It does that by forwarding requests to the phone server on this PC, so it needs the server's address and key. Frequency hands those over only to add-ons that declare this capability; nothing changes for others.
 
 **Where the phone server is.** Frequency calls
 
@@ -270,9 +272,9 @@ The URL is always the loopback address. The add-on sends requests there with the
   "phones": [ { "id": "a1b2c3d4e5", "client": "Frequency Android 0.1.0", "path": "direct", "rttMs": 42 } ] }
 ```
 
-Settings › Listen on your phone shows `uri` as a second QR code, *Phone app (anywhere)*, while the phone server is on, refreshed every 4 seconds with the connected phones and whether each one is connected directly or through a relay (`path`: `direct`, `relay` or `none`). `POST /v1/remote/pairing/renew` (same answer) is the card's **New pairing code** button: the add-on replaces its pairing secret, so paired phones have to scan again. What the code contains and how phones prove it is up to the add-on.
+Settings › Listen on your phone shows `uri` as a second QR code, titled with the add-on's name, while the phone server is on and the built-in *Phone app (anywhere)* is off, refreshed every 4 seconds with the connected phones and whether each one is connected directly or through a relay (`path`: `direct`, `relay` or `none`). `POST /v1/remote/pairing/renew` (same answer) is the card's **New pairing code** button: the add-on replaces its pairing secret, so paired phones have to scan again. What the code contains and how phones prove it is up to the add-on.
 
-**Windows Firewall.** Direct peer-to-peer connections arrive as inbound UDP, which Windows Firewall drops for a program without a rule, so phones would only ever get the (slower) relay. When a `remote-access` add-on is installed or updated, Frequency checks for an enabled inbound allow rule covering the add-on's program and, if there is none, asks Windows once for one (a UAC prompt): rule *Frequency add-on: &lt;id&gt;*, inbound, UDP, that program only, all profiles. If the user declines, the *Phone app (anywhere)* card says direct connections are blocked and offers **Allow in Windows Firewall**, which asks again (`addons_firewall_status` / `addons_firewall_allow`, only for add-ons with this capability). The rule is tied to the program's path, which stays the same across updates. Removing the add-on leaves it in place; it then matches no program.
+**Windows Firewall.** Direct peer-to-peer connections arrive as inbound UDP, which Windows Firewall drops for a program without a rule, so phones would only ever get the (slower) relay. The built-in feature has its own rule (*Frequency phone app*, for Frequency's own program, asked for the first time the feature is switched on). When a `remote-access` add-on is installed or updated, Frequency checks for an enabled inbound allow rule covering the add-on's program and, if there is none, asks Windows once for one (a UAC prompt): rule *Frequency add-on: &lt;id&gt;*, inbound, UDP, that program only, all profiles. If the user declines, the add-on's card says direct connections are blocked and offers **Allow in Windows Firewall**, which asks again (`addons_firewall_status` / `addons_firewall_allow`, only for add-ons with this capability). The rule is tied to the program's path, which stays the same across updates. Removing the add-on leaves it in place; it then matches no program.
 
 ## How Frequency reaches an add-on
 
