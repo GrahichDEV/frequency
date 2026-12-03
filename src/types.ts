@@ -120,6 +120,39 @@ export interface Settings {
   defaultMediaDir: string;
   sources?: string[];
   phoneEnabled?: boolean;
+  remoteEnabled?: boolean;
+}
+
+/** A phone connected to "Phone app (anywhere)" right now. */
+export interface RemotePhone {
+  /** Short form of the phone's endpoint id. */
+  id: string;
+  /** What the app calls itself ("frequency-remote-android 0.1.0"). */
+  client: string;
+  /** "none" while the connection is still being set up. */
+  path: "direct" | "relay" | "none";
+  rttMs: number | null;
+  seconds: number;
+}
+
+/** "Phone app (anywhere)" (src-tauri/src/phone/remote). */
+export interface RemoteStatus {
+  enabled: boolean;
+  /** Why switching on failed last time. */
+  error: string | null;
+  /** Show "Remote access is now built in" once (the old add-on was switched off). */
+  notice: boolean;
+  /** While on: the QR code's link and who is connected. */
+  pairing: {
+    uri: string;
+    nodeId: string;
+    name: string;
+    relay: string | null;
+    /** Reached the relay, so phones can find this PC. */
+    online: boolean;
+    directAddresses: string[];
+    phones: RemotePhone[];
+  } | null;
 }
 
 /** "Listen on your phone": the LAN server (src-tauri/src/phone). */
@@ -310,7 +343,7 @@ export interface PhoneSendUpdate {
   error?: string | null;
   playlist?: { name: string; done: number; total: number } | null;
 }
-/** Whether Windows lets direct connections reach a `remote-access` add-on. */
+/** Whether Windows lets direct phone connections reach Frequency or a `remote-access` add-on. */
 export type FirewallStatus = "allowed" | "blocked" | "unknown";
 
 /** One field of an add-on's settings, as declared in its manifest. */

@@ -16,6 +16,7 @@ import type {
   PhoneSendUpdate,
   PhoneStatus,
   PlaylistInfo,
+  RemoteStatus,
   ScannedFile,
   SourceInfo,
   Settings,
@@ -59,6 +60,17 @@ export const api = {
   phoneSetSendDefaults: (defaults: PhoneSendDefaults) => invoke<void>("phone_set_send_defaults", { defaults }),
   /** Progress of a link sent from the phone (shown in its "Add" tab). */
   phoneSendUpdate: (update: PhoneSendUpdate) => invoke<void>("phone_send_update", { update }),
+  /** "Phone app (anywhere)": the built-in remote access (src-tauri/src/phone/remote). */
+  remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  remoteSetEnabled: (enabled: boolean) => invoke<RemoteStatus>("remote_set_enabled", { enabled }),
+  /** New pairing secret: every paired phone has to scan again. */
+  remoteNewPairing: () => invoke<RemoteStatus>("remote_new_pairing"),
+  /** Hides the one-time "Remote access is now built in" notice. */
+  remoteDismissNotice: () => invoke<void>("remote_dismiss_notice"),
+  /** Windows Firewall for Frequency itself: "allowed", "blocked" or "unknown". */
+  remoteFirewallStatus: () => invoke<FirewallStatus>("remote_firewall_status"),
+  /** Asks Windows (UAC prompt) for Frequency's inbound UDP rule; answers with the new status. */
+  remoteFirewallAllow: () => invoke<FirewallStatus>("remote_firewall_allow"),
   addonsList: () => invoke<AddonInfo[]>("addons_list"),
   addonsInspect: (zipPath: string) => invoke<AddonPreview>("addons_inspect", { zipPath }),
   addonsInstall: (zipPath: string, expectedId?: string) =>

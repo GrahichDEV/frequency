@@ -4,7 +4,7 @@ import qrcode from "qrcode-generator";
 import { CheckIcon, CopyIcon, FolderIcon, PlusIcon, TrashIcon } from "./Icons";
 import type { Updater } from "../lib/useUpdater";
 import { api } from "../api";
-import type { FirewallStatus, PhoneStatus } from "../types";
+import type { FirewallStatus, PhoneStatus, RemotePhone, RemoteStatus } from "../types";
 import { Switch } from "./Switch";
 import { AddonsSection } from "./AddonsSection";
 import { useAddons } from "../lib/addons";
@@ -401,6 +401,7 @@ function PhoneSection() {
   const [error, setError] = useState<string | null>(null);
   const [chosenIp, setChosenIp] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [anywhereOn, setAnywhereOn] = useState(false);
 
   const refresh = useCallback(() => {
     api
@@ -453,8 +454,9 @@ function PhoneSection() {
     <section className="set-card">
       <h2 className="set-card-title">Listen on your phone</h2>
       <p className="set-card-sub">
-        Play your library on your phone over Wi-Fi: scan the code with the camera, and the phone
-        gets a small player with your tracks, videos and playlists. Nothing leaves your network.
+        Play your library on your phone. On the same Wi-Fi the phone's browser is enough: scan the
+        code with the camera. With the Frequency app for Android, your phone reaches this PC from
+        anywhere.
       </p>
       <Switch
         label="Stream your library to devices on your Wi-Fi"
@@ -542,10 +544,210 @@ function PhoneSection() {
         )
       ) : null}
 
-      {status?.enabled ? <RemoteAccess /> : null}
+      <PhoneAnywhere onEnabledChange={setAnywhereOn} />
+
+      {status?.enabled ? <RemoteAccess builtInOn={anywhereOn} /> : null}
 
       {error ? <p className="acct-status is-error">{error}</p> : null}
     </section>
+  );
+}
+
+function pathLabel(phone: RemotePhone): string {
+  const how =
+    phone.path === "direct" ? "connected directly" : phone.path === "relay" ? "connected through the relay" : "connecting";
+  return phone.rttMs != null && phone.path !== "none" ? `${how} · ${phone.rttMs} ms` : how;
+}
+
+/**
+ * "Phone app (anywhere)": Frequency's built-in remote access for the Frequency phone app
+ * (src-tauri/src/phone/remote). Pairing QR code, connected phones and how they are
+ * connected, and the Windows Firewall rule that lets them connect directly.
+ */
+function PhoneAnywhere({ onEnabledChange }: { onEnabledChange: (on: boolean) => void }) {
+  const [status, setStatus] = useState<RemoteStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [firewall, setFirewall] = useState<FirewallStatus>("unknown");
+  const [firewallBusy, setFirewallBusy] = useState(false);
+  const enabled = !!status?.enabled;
+
+  const load = useCallback(
+    () =>
+      api
+        .remoteStatus()
+        .then((answer) => {
+          setStatus(answer);
+          onEnabledChange(answer.enabled);
+        })
+        .catch((reason) => setError(typeof reason === "string" ? reason : "Something went wrong.")),
+    [onEnabledChange],
+  );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Connected phones and their path change on their own.
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => void load(), 4000);
+    return () => window.clearInterval(timer);
+  }, [enabled, load]);
+
+  // Switching on asks Windows for the rule the first time; the user may still be
+  // answering that prompt, so look again now and then until it is allowed.
+  useEffect(() => {
+    if (!enabled || firewall === "allowed") return;
+    let alive = true;
+    const check = () =>
+      api
+        .remoteFirewallStatus()
+        .then((answer) => alive && setFirewall(answer))
+        .catch(() => alive && setFirewall("unknown"));
+    void check();
+    const timer = window.setInterval(check, 15000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [enabled, firewall]);
+
+  const run = async (action: () => Promise<RemoteStatus>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await action();
+      setStatus(answer);
+      onEnabledChange(answer.enabled);
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dismissNotice = () => {
+    setStatus((current) => (current ? { ...current, notice: false } : current));
+    void api.remoteDismissNotice();
+  };
+
+  const allowFirewall = async () => {
+    if (firewallBusy) return;
+    setFirewallBusy(true);
+    setError(null);
+    try {
+      setFirewall(await api.remoteFirewallAllow());
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Windows Firewall didn't accept the rule.");
+    } finally {
+      setFirewallBusy(false);
+    }
+  };
+
+  const pairing = status?.pairing ?? null;
+  const phones = pairing?.phones ?? [];
+  const failed = error ?? (!enabled ? status?.error : null) ?? null;
+
+  return (
+    <div className="phone-anywhere">
+      {status?.notice ? (
+        <div className="phone-notice" role="status">
+          <span>Remote access is now built in; the add-on was turned off. You can remove it under Add-ons.</span>
+          <button type="button" className="btn btn-quiet btn-sm" onClick={dismissNotice}>
+            Got it
+          </button>
+        </div>
+      ) : null}
+
+      <Switch
+        label="Phone app (anywhere)"
+        hint="For the Frequency app on Android: your library over mobile data too, end-to-end encrypted."
+        checked={enabled}
+        disabled={busy || !status}
+        onChange={(on) => void run(() => api.remoteSetEnabled(on))}
+      />
+
+      {busy && !enabled ? <p className="acct-status">Starting…</p> : null}
+
+      {enabled && pairing ? (
+        <div className="phone-share">
+          <div className="phone-qr-tile">
+            <QrCode text={pairing.uri} label="Pairing code for the Frequency phone app" />
+          </div>
+          <div className="phone-side">
+            <div className="set-folder-text">
+              <span className="set-label">Pair your phone</span>
+              <span className="phone-remote-line">
+                Open the Frequency app on your phone and scan this code. It connects straight to this
+                PC when it can, and through an encrypted relay otherwise.
+              </span>
+            </div>
+            <div className="phone-state">
+              <span className={`phone-dot ${pairing.online ? "is-on" : ""}`} aria-hidden="true" />
+              {pairing.online ? "Online: your phone can reach this PC." : "Getting online…"}
+            </div>
+            {phones.length > 0 ? (
+              <ul className="phone-list" aria-label="Connected phones">
+                {phones.map((phone) => (
+                  <li key={phone.id}>
+                    <span className={`phone-dot ${phone.path === "direct" ? "is-on" : phone.path === "relay" ? "is-relay" : ""}`} aria-hidden="true" />
+                    <span>Phone {phone.id}</span>
+                    <span className="phone-list-how">{pathLabel(phone)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="acct-status">No phone connected right now.</p>
+            )}
+            <div className="phone-buttons">
+              {firewall === "blocked" ? (
+                <button
+                  type="button"
+                  className="btn btn-accent btn-sm"
+                  onClick={() => void allowFirewall()}
+                  disabled={firewallBusy}
+                  title="Windows asks for permission once"
+                >
+                  {firewallBusy ? "Waiting for Windows…" : "Allow in Windows Firewall"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={() => void run(() => api.remoteNewPairing())}
+                disabled={busy}
+                title="Every paired phone has to scan the new code"
+              >
+                New pairing code
+              </button>
+            </div>
+            <ul className="phone-hints">
+              {firewall === "blocked" ? (
+                <li>
+                  Windows Firewall blocks direct connections, so phones go through the relay, which is
+                  slower. Allow it once to connect directly.
+                </li>
+              ) : firewall === "allowed" ? (
+                <li>Windows Firewall lets phones connect directly.</li>
+              ) : null}
+              <li>Keep the PC on and Frequency running; the tray is enough.</li>
+              <li>
+                The code is private: anyone with it can play your library. "New pairing code" signs out
+                every paired phone.
+              </li>
+              <li>
+                Relay and lookup run on relay.lagano.dev and dns.lagano.dev. They only pass on encrypted
+                traffic and never see your library.
+              </li>
+            </ul>
+          </div>
+        </div>
+      ) : null}
+
+      {failed ? <p className="acct-status is-error">{failed}</p> : null}
+    </div>
   );
 }
 
@@ -559,14 +761,15 @@ interface RemotePairing {
 }
 
 /**
- * "Phone app (anywhere)": the pairing code of a running `remote-access` add-on.
- * The add-on reaches the phone server itself (Frequency tells it where), so this
- * only shows its QR code, who is connected and how.
+ * The pairing code of a running third-party `remote-access` add-on (another way in, such
+ * as a VPN or tunnel). The add-on reaches the phone server itself (Frequency tells it
+ * where), so this only shows its QR code, who is connected and how. While the built-in
+ * "Phone app (anywhere)" is on, that one wins: this shows a short note instead.
  */
-function RemoteAccess() {
+function RemoteAccess({ builtInOn }: { builtInOn: boolean }) {
   const { withCapability } = useAddons();
   const addon = withCapability("remote-access")[0] ?? null;
-  const addonId = addon?.id ?? null;
+  const addonId = builtInOn ? null : (addon?.id ?? null);
   const [pairing, setPairing] = useState<RemotePairing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -615,6 +818,13 @@ function RemoteAccess() {
     };
   }, [addonId]);
 
+  if (builtInOn && addon) {
+    return (
+      <p className="acct-status phone-addon-note">
+        {addon.name} (add-on) is running too. Phone app (anywhere) is on, so its code isn't shown here.
+      </p>
+    );
+  }
   if (!addonId) return null;
 
   const renew = async () => {
@@ -650,10 +860,9 @@ function RemoteAccess() {
       </div>
       <div className="phone-side">
         <div className="set-folder-text">
-          <span className="set-label">Phone app (anywhere)</span>
+          <span className="set-label">{addon?.name ?? "Add-on"} (add-on)</span>
           <span className="phone-remote-line">
-            Scan this in the Frequency app on your phone. It reaches this PC over mobile data too,
-            directly when possible and through an encrypted relay otherwise.
+            Scan this with the app that goes with this add-on. It reaches this PC the add-on's own way.
           </span>
         </div>
         <div className="phone-buttons">

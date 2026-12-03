@@ -3616,6 +3616,80 @@ body {
   margin-top: 12px;
 }
 
+/* "Phone app (anywhere)": the built-in remote access */
+
+.phone-anywhere {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.phone-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 106, 61, 0.12);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.phone-notice span {
+  flex: 1;
+}
+
+.phone-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.phone-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.phone-dot.is-on {
+  background: #3ecf8e;
+}
+
+.phone-dot.is-relay {
+  background: #f5b041;
+}
+
+.phone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.phone-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-3);
+}
+
+.phone-list-how {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
 .phone-remote-line {
   font-size: 12.5px;
   line-height: 1.5;
