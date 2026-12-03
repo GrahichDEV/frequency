@@ -6,7 +6,7 @@
   "author": "Frequency contributors",
   "description": "An example add-on. It shows a greeting in Settings and serves a small text file, so you can see how add-ons work.",
   "homepage": "https://github.com/GrahichDEV/frequency/blob/main/docs/addons.md",
-  "minFrequency": "0.4.0",
+  "minFrequency": "0.5.0",
   "api": 1,
   "entry": { "windows-x86_64": "hello.exe" },
   "capabilities": ["example"],

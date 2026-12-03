@@ -59,7 +59,15 @@ Add-ons run on your PC with the same rights as Frequency, so only install ones y
 
 An add-on can also let Frequency play links without saving them: its items then show up in your library with a small cloud, can go into playlists, and can be kept offline later with one click.
 
-For authors: the package format, manifest, lifecycle, protocol and security model are in [docs/addons.md](docs/addons.md). [`addons/hello/`](addons/hello) is a complete example add-on with a script that builds and packs it.
+Find add-ons on the [Frequency add-ons page](https://frequency-l7r7ro.lagano.dev/addons).
+
+**Writing an add-on:**
+
+- [docs/creating-addons.md](docs/creating-addons.md): step-by-step guide, from a first add-on in Rust or JavaScript to packing, testing and publishing.
+- [docs/addons-agent-spec.md](docs/addons-agent-spec.md): the contract as checklists, tests and a reference implementation, written for coding agents.
+- [docs/addons.md](docs/addons.md): the reference for the package format, manifest, lifecycle, protocol and security model.
+- [`addons/hello/`](addons/hello): a complete example add-on with a script that builds and packs it.
+- [`scripts/check-addon.mjs`](scripts/check-addon.mjs): checks a package against Frequency's install rules; with `--run` it also starts the add-on and tests the protocol.
 
 ## Use it responsibly
 
@@ -160,8 +168,10 @@ src-tauri/            Rust: commands, download jobs, tooling, tray, mini player,
   phone/              the phone player page (HTML/CSS/JS + icons), embedded at build time
   signing/            code signing hook for release builds (skipped when not set up)
 addons/hello/         example add-on (its own Cargo project) + pack.ps1
-docs/addons.md        add-on reference
-scripts/              make_icon.py (icon source), build-signed.mjs + release.mjs (releases)
+docs/                 add-ons: addons.md (reference), creating-addons.md (guide),
+                      addons-agent-spec.md (contract for coding agents)
+scripts/              make_icon.py (icon source), build-signed.mjs + release.mjs (releases),
+                      check-addon.mjs (add-on package checker)
 ```
 
 ## Contributing

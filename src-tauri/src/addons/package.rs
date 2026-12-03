@@ -355,4 +355,30 @@ mod tests {
         assert!(install(&dup, &dir.join("addons3"), "0.4.0", None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// For add-on authors: runs Frequency's own install checks on a package, without
+    /// installing it anywhere (it is unpacked into a temporary folder and deleted).
+    ///
+    /// `FREQUENCY_CHECK_ADDON=C:\path\my-addon-1.0.0.zip cargo test --lib check_addon_package -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs FREQUENCY_CHECK_ADDON=<path to a .zip>"]
+    fn check_addon_package() {
+        let path = std::env::var("FREQUENCY_CHECK_ADDON").expect("set FREQUENCY_CHECK_ADDON to the .zip to check");
+        let version = env!("CARGO_PKG_VERSION");
+        let manifest = inspect(Path::new(&path), version).unwrap_or_else(|error| panic!("REFUSED: {error}"));
+        let dir = temp_dir("check");
+        let result = extract(Path::new(&path), &dir.join("unpacked"));
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(error) = result {
+            panic!("REFUSED: {error}");
+        }
+        println!(
+            "OK: {} {} (id {}) would install on Frequency {version}, {}. Warnings: {:?}",
+            manifest.name,
+            manifest.version,
+            manifest.id,
+            manifest::PLATFORM,
+            manifest.warnings
+        );
+    }
 }
