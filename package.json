@@ -1,7 +1,7 @@
 {
   "name": "frequency",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "A desktop media library and player for Windows, built with Tauri, React and Rust.",
   "license": "MIT",
