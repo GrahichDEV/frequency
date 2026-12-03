@@ -76,6 +76,11 @@ impl Shared {
         })
     }
 
+    /// Switched off: media responses still streaming end now.
+    pub fn close(&self) {
+        self.closed.send_replace(true);
+    }
+
     /// Resolves once the server is switched off.
     fn until_closed(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut closed = self.closed.subscribe();
@@ -143,15 +148,10 @@ impl Shared {
     }
 }
 
-pub async fn serve(listener: std::net::TcpListener, shared: Arc<Shared>, stopped: oneshot::Receiver<()>) {
-    let listener = match tokio::net::TcpListener::from_std(listener) {
-        Ok(listener) => listener,
-        Err(error) => {
-            eprintln!("phone: {error}");
-            return;
-        }
-    };
-    let router = Router::new()
+/// Every route of the phone server behind its key check. The LAN listener serves it
+/// over TCP; "Phone app (anywhere)" (`remote/`) calls it in-process for paired phones.
+pub fn router(shared: Arc<Shared>) -> Router {
+    Router::new()
         .route("/", get(index))
         .route("/app.js", get(|| async { asset(APP_JS, "text/javascript; charset=utf-8", "no-cache") }))
         .route("/app.css", get(|| async { asset(APP_CSS, "text/css; charset=utf-8", "no-cache") }))
@@ -170,14 +170,25 @@ pub async fn serve(listener: std::net::TcpListener, shared: Arc<Shared>, stopped
         .fallback(|| async { not_found() })
         .layer(middleware::from_fn_with_state(shared.clone(), guard))
         .layer(middleware::from_fn(security_headers))
-        .with_state(shared.clone());
+        .with_state(shared)
+}
+
+pub async fn serve(listener: std::net::TcpListener, shared: Arc<Shared>, stopped: oneshot::Receiver<()>) {
+    let listener = match tokio::net::TcpListener::from_std(listener) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("phone: {error}");
+            return;
+        }
+    };
+    let router = router(shared.clone());
 
     // Graceful shutdown alone would let a playing stream run to its end; "off" means
     // off, so open media responses are cut as well (see `send_file`).
     let result = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {
             let _ = stopped.await;
-            shared.closed.send_replace(true);
+            shared.close();
         })
         .await;
     if let Err(error) = result {

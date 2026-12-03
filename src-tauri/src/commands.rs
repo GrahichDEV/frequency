@@ -113,6 +113,16 @@ pub struct Settings {
     /// "Listen on your phone": the LAN server runs (and starts with the app).
     #[serde(default)]
     pub phone_enabled: bool,
+    /// "Phone app (anywhere)": the built-in remote access (phone/remote/) runs and
+    /// starts with the app.
+    #[serde(default)]
+    pub remote_enabled: bool,
+    /// Windows Firewall was asked once for Frequency's own rule (first switch-on).
+    #[serde(default)]
+    pub remote_firewall_asked: bool,
+    /// Show "Remote access is now built in" once: the old add-on was switched off.
+    #[serde(default)]
+    pub remote_notice: bool,
 }
 
 #[derive(Serialize)]

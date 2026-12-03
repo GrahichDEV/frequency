@@ -1,9 +1,11 @@
-//! Windows Firewall for `remote-access` add-ons.
+//! Windows Firewall for programs that take direct phone connections: Frequency itself
+//! ("Phone app (anywhere)", `phone/remote/`) and `remote-access` add-ons.
 //!
-//! Such an add-on connects phones directly (UDP hole punching) and falls back to a slow
-//! relay when Windows drops the phone's packets. So when one is installed, Frequency asks
-//! Windows once (one UAC prompt) for an inbound UDP rule for that add-on's program only.
-//! If the user says no, Settings shows it and offers the same request again.
+//! Those connect phones directly (UDP hole punching) and fall back to a slower relay
+//! when Windows drops the phone's packets. So Frequency asks Windows once (one UAC
+//! prompt) for an inbound UDP rule for that one program: when the built-in feature is
+//! first switched on, or when such an add-on is installed. If the user says no,
+//! Settings shows it and offers the same request again.
 
 use std::path::Path;
 
@@ -20,9 +22,22 @@ pub enum FirewallStatus {
     Unknown,
 }
 
-/// The rule's name in "Windows Defender Firewall with Advanced Security".
-fn rule_name(addon_id: &str) -> String {
+/// Frequency's own rule (the built-in "Phone app (anywhere)"), for its own exe.
+pub const APP_RULE: &str = "Frequency phone app";
+const APP_RULE_DESCRIPTION: &str = "Direct connections from the Frequency phone app.";
+const ADDON_RULE_DESCRIPTION: &str = "Direct connections from your phone (Frequency add-on).";
+
+/// An add-on's rule name in "Windows Defender Firewall with Advanced Security".
+pub fn addon_rule(addon_id: &str) -> String {
     format!("Frequency add-on: {addon_id}")
+}
+
+fn description(rule: &str) -> &'static str {
+    if rule == APP_RULE {
+        APP_RULE_DESCRIPTION
+    } else {
+        ADDON_RULE_DESCRIPTION
+    }
 }
 
 /// `'…'` for PowerShell: single quotes doubled.
@@ -72,27 +87,29 @@ pub fn status(_program: &Path) -> FirewallStatus {
     FirewallStatus::Unknown
 }
 
-/// Replaces the add-on's rule. Needs admin rights.
+/// Replaces the rule called `rule`. Needs admin rights.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn rule_script(addon_id: &str, program: &Path) -> String {
-    let name = quote(&rule_name(addon_id));
+fn rule_script(rule: &str, program: &Path) -> String {
+    let name = quote(rule);
     format!(
         "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; \
          Get-NetFirewallRule -DisplayName {name} -ErrorAction SilentlyContinue | Remove-NetFirewallRule; \
-         New-NetFirewallRule -DisplayName {name} -Description 'Direct connections from your phone (Frequency add-on).' \
+         New-NetFirewallRule -DisplayName {name} -Description {} \
          -Direction Inbound -Program {} -Protocol UDP -Action Allow -Profile Any | Out-Null",
+        quote(description(rule)),
         quote(&program.to_string_lossy())
     )
 }
 
-/// Adds (or replaces) the add-on's inbound UDP rule. Shows the UAC prompt and waits.
+/// Adds (or replaces) the inbound UDP rule `rule` ([`APP_RULE`] or [`addon_rule`]) for
+/// `program`. Shows the UAC prompt and waits.
 #[cfg(windows)]
-pub fn allow(addon_id: &str, program: &Path) -> Result<(), String> {
+pub fn allow(rule: &str, program: &Path) -> Result<(), String> {
     // 1223 = ERROR_CANCELLED: the user said no to the UAC prompt.
     let launcher = format!(
         "try {{ $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
          -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','{}'; exit $p.ExitCode }} catch {{ exit 1223 }}",
-        encode(&rule_script(addon_id, program))
+        encode(&rule_script(rule, program))
     );
     let out = powershell(&launcher).ok_or("Windows Firewall couldn't be asked.")?;
     match out.status.code() {
@@ -103,18 +120,28 @@ pub fn allow(addon_id: &str, program: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn allow(_addon_id: &str, _program: &Path) -> Result<(), String> {
+pub fn allow(_rule: &str, _program: &Path) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{encode, quote, rule_name};
+    use super::{addon_rule, encode, quote, rule_script, APP_RULE};
 
     #[test]
     fn quotes_for_powershell() {
         assert_eq!(quote(r"C:\Users\o'neil\a.exe"), r"'C:\Users\o''neil\a.exe'");
-        assert_eq!(rule_name("remote"), "Frequency add-on: remote");
+        assert_eq!(addon_rule("remote"), "Frequency add-on: remote");
+    }
+
+    #[test]
+    fn names_and_describes_the_rule() {
+        let script = rule_script(APP_RULE, std::path::Path::new(r"C:\Apps\Frequencyrequency.exe"));
+        assert!(script.contains("-DisplayName 'Frequency phone app'"));
+        assert!(script.contains("-Description 'Direct connections from the Frequency phone app.'"));
+        assert!(script.contains(r"-Program 'C:\Apps\Frequencyrequency.exe' -Protocol UDP"));
+        let script = rule_script(&addon_rule("tunnel"), std::path::Path::new(r"C:.exe"));
+        assert!(script.contains("-DisplayName 'Frequency add-on: tunnel'"));
     }
 
     #[test]
@@ -128,7 +155,7 @@ mod tests {
     #[test]
     #[ignore = "runs PowerShell; cargo test -- --ignored"]
     fn rule_script_runs_until_access_is_denied() {
-        let script = super::rule_script("test", std::path::Path::new(r"C:\nowhere\o'neil.exe"));
+        let script = super::rule_script(&super::addon_rule("test"), std::path::Path::new(r"C:\nowhere\o'neil.exe"));
         let out = super::powershell(&script).unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success());

@@ -5,7 +5,11 @@
 //! the OS picks when that is taken) and only answers requests that carry the private
 //! key from the QR code. The key lives in `phone.json` in the app data folder so the
 //! code keeps working across restarts until the user asks for a new link.
+//!
+//! "Phone app (anywhere)" (`remote/`) answers the same routes for the Frequency phone
+//! app over an encrypted peer-to-peer connection; it works with or without the LAN server.
 
+pub mod remote;
 mod sends;
 mod server;
 mod tailscale;
@@ -228,8 +232,9 @@ pub fn local_access(app: &AppHandle) -> Option<(String, String)> {
     Some((format!("http://127.0.0.1:{port}"), key))
 }
 
-/// Starts the server at launch when the user left it on.
+/// Starts the server (and "Phone app (anywhere)") at launch when the user left them on.
 pub fn restore(app: &AppHandle) {
+    remote::restore(app);
     if crate::commands::read_settings(app).phone_enabled {
         let state = app.state::<PhoneState>();
         if let Err(error) = start(app, &state) {

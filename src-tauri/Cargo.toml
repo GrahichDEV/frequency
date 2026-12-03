@@ -5,7 +5,7 @@ description = "A desktop media library and player for Windows, built with Tauri,
 authors = ["Frequency contributors"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.91"
 
 [lib]
 name = "frequency_lib"
@@ -30,12 +30,17 @@ lofty = "0.22.2"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.6", default-features = false, features = ["fs"] }
-tokio = { version = "1", features = ["net", "sync"] }
+tokio = { version = "1", features = ["net", "sync", "time"] }
 futures-util = { version = "0.3", default-features = false }
 local-ip-address = "0.6"
 getrandom = "0.3"
 base64 = "0.22"
 sha2 = "0.10"
+# "Phone app (anywhere)" (src/phone/remote/): peer-to-peer QUIC with our relay. The
+# major version must match the iroh-relay / iroh-dns-server on relay.lagano.dev.
+iroh = "~1.5"
+url = "2"
+hmac = "0.12"
 # Add-ons (src/addons/): package extraction and version checks.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"

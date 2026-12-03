@@ -44,7 +44,12 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const LOG_LINES: usize = 40;
 const EVENT: &str = "addons://changed";
 /// Add-ons with this capability are told where the phone server is (see `phone_changed`).
+/// Frequency has its own "Phone app (anywhere)" now (`phone/remote/`); the capability
+/// stays for alternatives (other tunnels, VPNs, relays).
 pub const REMOTE_ACCESS: &str = "remote-access";
+/// The id of the first-party "Remote access" add-on that became the built-in feature in
+/// 0.7.0. It is never started again (see `phone::remote::migrate`).
+pub const LEGACY_REMOTE: &str = "remote";
 /// The route that tells them; Frequency's own, like `/v1/settings`.
 const PHONE_ROUTE: &str = "/v1/remote/phone";
 
@@ -675,6 +680,63 @@ impl AddonHost {
     }
 }
 
+const LEGACY_REMOTE_MESSAGE: &str =
+    "Remote access is built into Frequency now (Settings › Listen on your phone › Phone app), so this add-on isn't needed any more. You can remove it.";
+
+/// The first-party Remote access add-on, replaced by the built-in feature.
+fn is_legacy_remote(id: &str, manifest: &Manifest) -> bool {
+    id == LEGACY_REMOTE && manifest.capabilities.iter().any(|cap| cap == REMOTE_ACCESS)
+}
+
+/// What the 0.7.0 migration needs to know about the old Remote access add-on, read
+/// straight from disk (it runs before the add-on host starts anything).
+pub struct LegacyRemote {
+    /// Installed, with the `remote-access` capability.
+    pub installed: bool,
+    /// Switched on in addons.json.
+    pub enabled: bool,
+    /// Its data folder (`addons-data/remote/`), where its iroh key and pairing secret live.
+    pub data_dir: PathBuf,
+}
+
+pub fn legacy_remote(app: &AppHandle) -> LegacyRemote {
+    let manifest = std::fs::read(addons_dir(app).join(LEGACY_REMOTE).join("manifest.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let installed = manifest
+        .as_ref()
+        .and_then(|value| value.get("capabilities"))
+        .and_then(Value::as_array)
+        .is_some_and(|caps| caps.iter().any(|cap| cap.as_str() == Some(REMOTE_ACCESS)));
+    let enabled = std::fs::read_to_string(state_path(app))
+        .ok()
+        .and_then(|text| serde_json::from_str::<BTreeMap<String, Stored>>(&text).ok())
+        .and_then(|state| state.get(LEGACY_REMOTE).map(|stored| stored.enabled))
+        .unwrap_or(false);
+    LegacyRemote {
+        installed,
+        enabled,
+        data_dir: addon_data_dir(app, LEGACY_REMOTE),
+    }
+}
+
+/// Switches the old Remote access add-on off in addons.json (its files stay).
+pub fn disable_legacy_remote(app: &AppHandle) -> Result<(), String> {
+    let path = state_path(app);
+    let mut state: BTreeMap<String, Stored> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    match state.get_mut(LEGACY_REMOTE) {
+        Some(entry) if entry.enabled => entry.enabled = false,
+        _ => return Ok(()),
+    }
+    let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, json).map_err(|e| format!("Could not save add-on settings: {e}"))?;
+    std::fs::rename(&temp, &path).map_err(|e| format!("Could not save add-on settings: {e}"))
+}
+
 fn kill(child: &Arc<Mutex<Child>>) {
     if let Ok(mut child) = child.lock() {
         let _ = child.kill();
@@ -710,9 +772,13 @@ pub fn init(app: &AppHandle) {
     package::clean_leftovers(&dir);
     let state = host.read_state();
     for (id, _) in package::installed_dirs(&dir) {
-        if state.get(&id).is_some_and(|stored| stored.enabled) {
-            host.start_in_background(id);
+        if !state.get(&id).is_some_and(|stored| stored.enabled) {
+            continue;
         }
+        if host.load_manifest(&id).is_ok_and(|manifest| is_legacy_remote(&id, &manifest)) {
+            continue;
+        }
+        host.start_in_background(id);
     }
 }
 
@@ -901,12 +967,17 @@ pub async fn addons_install(app: AppHandle, zip_path: String, expected_id: Optio
         // Windows can't replace the files of a running program.
         host.stop(&preview.id);
         let manifest = package::install(Path::new(&zip_path), &addons_dir(&app), &app_version(&app), Some(&preview.id))?;
+        let legacy = is_legacy_remote(&manifest.id, &manifest);
         let mut enabled = true;
         host.update_state(|state| {
             // Settings kept from an earlier removal stay; a fresh install is switched on.
             let entry = state.entry(manifest.id.clone()).or_default();
             if !update {
                 entry.enabled = true;
+            }
+            // The old Remote access add-on would fight the built-in one over the same id.
+            if legacy {
+                entry.enabled = false;
             }
             enabled = entry.enabled;
         })?;
@@ -915,12 +986,12 @@ pub async fn addons_install(app: AppHandle, zip_path: String, expected_id: Optio
         }
         // Direct phone connections need an inbound firewall rule: ask Windows once, now
         // (one UAC prompt), in the background. Settings offers it again if declined.
-        if manifest.capabilities.iter().any(|cap| cap == REMOTE_ACCESS) {
+        if !legacy && manifest.capabilities.iter().any(|cap| cap == REMOTE_ACCESS) {
             if let Ok(program) = host.program_path(&manifest.id) {
                 let id = manifest.id.clone();
                 std::thread::spawn(move || {
                     if firewall::status(&program) == firewall::FirewallStatus::Blocked {
-                        if let Err(error) = firewall::allow(&id, &program) {
+                        if let Err(error) = firewall::allow(&firewall::addon_rule(&id), &program) {
                             eprintln!("addons: firewall for {id}: {error}");
                         }
                     }
@@ -952,7 +1023,7 @@ pub async fn addons_firewall_allow(app: AppHandle, id: String) -> Result<firewal
     blocking(move || {
         let host = host(&app);
         let program = remote_access_program(&host, &id)?;
-        firewall::allow(&id, &program)?;
+        firewall::allow(&firewall::addon_rule(&id), &program)?;
         Ok(firewall::status(&program))
     })
     .await
@@ -972,7 +1043,10 @@ pub async fn addons_set_enabled(app: AppHandle, id: String, enabled: bool) -> Re
     check_id(&id)?;
     blocking(move || {
         let host = host(&app);
-        host.load_manifest(&id)?;
+        let manifest = host.load_manifest(&id)?;
+        if enabled && is_legacy_remote(&id, &manifest) {
+            return Err(LEGACY_REMOTE_MESSAGE.into());
+        }
         host.update_state(|state| state.entry(id.clone()).or_default().enabled = enabled)?;
         if enabled {
             // Waits for the ready line, so the answer already says running or failed.

@@ -84,6 +84,8 @@ pub fn run() {
         .manage(discord::DiscordState::default())
         // "Listen on your phone" LAN server (off unless the user turned it on).
         .manage(phone::PhoneState::default())
+        // "Phone app (anywhere)": the built-in remote access (off unless turned on).
+        .manage(phone::remote::RemoteState::default())
         // Add-ons ask for media through http://addon.localhost/<id>/v1/... (addons/mod.rs).
         .register_asynchronous_uri_scheme_protocol("addon", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -214,6 +216,9 @@ pub fn run() {
                 download_dir: Mutex::new(download_dir),
             });
 
+            // 0.7.0: the "Remote access" add-on became "Phone app (anywhere)". Takes over
+            // its pairing and switches it off before any add-on starts.
+            phone::remote::migrate(app.handle());
             // Needs AppState (the library folder), so only after it is managed.
             phone::restore(app.handle());
             // Starts enabled add-ons in the background (they get the library folder).
@@ -264,6 +269,12 @@ pub fn run() {
             phone::phone_new_key,
             phone::phone_set_send_defaults,
             phone::phone_send_update,
+            phone::remote::remote_status,
+            phone::remote::remote_set_enabled,
+            phone::remote::remote_new_pairing,
+            phone::remote::remote_dismiss_notice,
+            phone::remote::remote_firewall_status,
+            phone::remote::remote_firewall_allow,
             addons::addons_list,
             addons::addons_inspect,
             addons::addons_install,
